@@ -219,7 +219,9 @@ export async function handleStudioRoute({ req, res, url, pathname, catalog, sess
       for (const ch of plan.chapters ?? []) {
         const num = Number(ch.number ?? ch.chapterNumber);
         if (!Number.isFinite(num)) continue;
-        latestChapter = Math.max(latestChapter, num);
+        if (ch.status !== 'pending' || Boolean(ch.content_hash) || Number(ch.wordCount) > 0) {
+          latestChapter = Math.max(latestChapter, num);
+        }
         chapterMeta[num] = {
           number: num,
           title: ch.title ?? '',
@@ -540,7 +542,10 @@ export async function handleStudioRoute({ req, res, url, pathname, catalog, sess
         const ledger = await readJson(ledgerPath);
         const planPath = path.join(resolved.projectDir, '02-写作计划.json');
         const plan = (await fileExists(planPath)) ? await readJson(planPath) : { chapters: [] };
-        const maxCh = Math.max(1, ...(plan.chapters ?? []).map((c) => Number(c.number ?? c.chapterNumber) || 1));
+        const writtenChapters = (plan.chapters ?? [])
+          .filter((c) => c.status !== 'pending' || Boolean(c.content_hash) || Number(c.wordCount) > 0)
+          .map((c) => Number(c.number ?? c.chapterNumber) || 1);
+        const maxCh = Math.max(1, ...(writtenChapters.length > 0 ? writtenChapters : [1]));
         const requested = Number(url.searchParams.get('chapter') || maxCh);
         const report = checkForeshadowLedger(ledger, requested);
         json(200, { exists: true, items: ledger.items ?? [], ...report });

@@ -12,6 +12,7 @@
   - 负责 `raw/`（不可变输入）→ `wiki/`（互联 Markdown 实体页 + `index.md` + `log.md`）的 `Ingest / Query / Lint` 三操作。
   - 证据校验脚本：`npm run check:evidence`。
 - **方案与路线图**：`docs/PLAN.md`（当前已完成 **Step 1 底座落地**；Step 2~4 见计划文档）。
+- **长篇工程化方法论**：`docs/ITERATIVE_NOVEL_ENGINEERING.md`（像写代码一样 TDD/CI 推进长篇小说）；
 - **作品集合目录**：`books/<书名>/`（纯文本 Markdown / JSON，Git 友好）。
 
 ## 2. 安全红线（不可违反）
@@ -34,8 +35,15 @@
    - 最后读 **「上一章末尾 600–800 字原文 + `03-文风基准.md` 校准段」** 锚定语态。
 2. **写后校验**：
    - 跑 `npm run check:wordcount` 验证字数；
-   - 跑 `npm run check:prose` 排查 AI 禁用词、破折号/省略号、否定翻转句（「不是…而是…」）、禁用别名冲突、已退场角色误写、自报数字核对；
+   - 跑 `npm run check:prose` 排查 AI 禁用词、破折号/省略号、否定翻转句（「不是…而是…」）、禁用别名冲突、已退场角色误写、多句黏连段/对话混排、自报数字核对；
+   - **默认排版铁律**：当本书 `book.json` 开启 `singleSentenceParagraph: true`（或作者声明严格一句一段）时，正文必须 **严格一句一段 + 对话独立成行**（引号对白不和旁白挤在同一段；动作与对白分行），写完用 `--max-para-sentences 1 --strict-dialogue-line` 校验；
    - 跑 `npm run check:foreshadow` 核对逾期/临期/沉寂伏笔；
+   - **接缝审查（Seam Review，防跨章穿帮）**：对第 2 章起的每一章，必跑 `npm run check:seam -- "books/<书名>" <N>`，对着抽出的「上章末尾 + 本章开头 + `sceneTime` + `openingBridge`」卡片逐条核对 4 问：
+     1. 时辰 / 天气 / 天数是否连续（防“雪夜变白天”等语境穿帮）；
+     2. 地点 / 站位 / 伤势 / 道具金额是否延续上章末尾；
+     3. 上章末尾抛出的悬念、秘密或情绪张力，本章前 3–5 段是否已自然接住；
+     4. 开头是否被 `mustInclude` / 搞笑场景带偏硬切。
+     发现任意一条不对，当场修完再进结账！
    - 区分「实际已完成」与「仅做准备/口头承诺」，必要时附逐字引文证据。
 3. **定稿结账（Ingest — 禁止在未定稿草稿上执行）**：
    - 仅当章节确认定稿，或 `raw/` 放入新参考资料时执行 Wiki `Ingest`（**草稿未定稿禁止写入 `wiki/`，防止废案污染正史**）；
@@ -52,6 +60,7 @@
 ```bash
 npm run workbench:detach   # 后台启动本地小说书房（默认 http://127.0.0.1:5112）
 npm run context:pack -- "books/<书名>" <N>       # 打包第 N 章防剧透上下文与锚点
+npm run check:seam -- "books/<书名>" <N>         # 抽取 N-1→N 接缝审查卡片（防时辰与情绪跳变）
 npm run check:settlement -- "books/<书名>" <N>   # 校验第 N 章写后结账完整性
 npm run lint:wiki -- "books/<书名>"              # 扫描 Wiki 断链、孤立页与规则冲突
 npm run test:studio        # 运行 Studio 防漂移、结账、Wiki Lint 与工作台测试

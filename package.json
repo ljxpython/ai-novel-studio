@@ -14,6 +14,7 @@
     "check:wordcount": "node .agents/skills/chinese-novelist/scripts/writing/check_chapter_wordcount.mjs",
     "check:prose": "node scripts/writing/check_prose_quality.mjs",
     "check:foreshadow": "node scripts/writing/check_foreshadow.mjs",
+    "check:seam": "node scripts/writing/check_seam.mjs",
     "check:settlement": "node scripts/writing/check_settlement.mjs",
     "lint:wiki": "node scripts/writing/lint_wiki.mjs",
     "check:project": "node .agents/skills/chinese-novelist/scripts/writing/validate_project.mjs",

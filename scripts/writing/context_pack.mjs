@@ -246,9 +246,23 @@ export async function buildContextPack(bookDir, targetChapter, options = {}) {
     });
   }
 
+  const timelineEvents = Array.isArray(timeline?.events) ? timeline.events : [];
+  const prevSceneTime = prevEntry?.sceneTime
+    ?? [...timelineEvents].reverse().find((ev) => Number(ev.chapter) === Number(targetChapter) - 1 && ev.sceneTime)?.sceneTime
+    ?? null;
+  const targetSceneTime = chapterEntry?.sceneTime
+    ?? [...timelineEvents].reverse().find((ev) => Number(ev.chapter) === Number(targetChapter) && ev.sceneTime)?.sceneTime
+    ?? null;
+  const openingBridge = chapterEntry?.openingBridge ?? null;
+
   return {
     targetChapter: Number(targetChapter),
     coreContract,
+    seamContract: {
+      previousSceneTime: prevSceneTime,
+      targetSceneTime,
+      openingBridge,
+    },
     chapterPlan: chapterEntry,
     characterHardFacts,
     foreshadowAlerts,

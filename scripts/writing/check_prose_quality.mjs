@@ -9,7 +9,7 @@ import {
   stripFrontmatter,
 } from './lib/common.mjs';
 
-const DEFAULT_RULES_PATH = new URL('../../../assets/anti-ai/rules.json', import.meta.url);
+const DEFAULT_RULES_PATH = new URL('../../assets/anti-ai/rules.json', import.meta.url);
 const SEVERITY_ORDER = { critical: 4, high: 3, medium: 2, low: 1 };
 
 function buildLineIndex(text) {
@@ -35,12 +35,74 @@ function findMatchesInLines(lines, regex) {
   return hits;
 }
 
+function inspectParagraphStructure(line) {
+  const text = line.trim();
+  let quoteDepth = 0;
+  let asciiQuoteOpen = false;
+  let sentenceCountOutside = 0;
+  let hasDialogueQuote = false;
+  let quoteBuffer = '';
+  let textOutsideQuotes = '';
+  let lastOutsideWasEnd = false;
+
+  const flushQuote = () => {
+    const inner = quoteBuffer.trim();
+    // 只把含句末/逗号停顿或明显较长的引号段视为对白，放行「店名」/“叮”类短标引与拟声词
+    if (inner.length >= 6 || /[，,。！？!?]/.test(inner)) {
+      hasDialogueQuote = true;
+    }
+    quoteBuffer = '';
+  };
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '“' || ch === '「') {
+      quoteDepth += 1;
+      lastOutsideWasEnd = false;
+      continue;
+    }
+    if (ch === '”' || ch === '」') {
+      quoteDepth = Math.max(0, quoteDepth - 1);
+      if (quoteDepth === 0 && !asciiQuoteOpen) flushQuote();
+      lastOutsideWasEnd = false;
+      continue;
+    }
+    if (ch === '"') {
+      asciiQuoteOpen = !asciiQuoteOpen;
+      if (!asciiQuoteOpen && quoteDepth === 0) flushQuote();
+      lastOutsideWasEnd = false;
+      continue;
+    }
+    if (quoteDepth === 0 && !asciiQuoteOpen) {
+      textOutsideQuotes += ch;
+      if (/[。！？!?]/.test(ch)) {
+        if (!lastOutsideWasEnd) {
+          sentenceCountOutside += 1;
+          lastOutsideWasEnd = true;
+        }
+      } else {
+        lastOutsideWasEnd = false;
+      }
+    } else {
+      quoteBuffer += ch;
+    }
+  }
+  const trimmedOutside = textOutsideQuotes.replace(/[\s：:，,。！？!?—…·（）()]/g, '');
+  return {
+    hasQuote: hasDialogueQuote,
+    sentenceCountOutside,
+    mixedNarrationAndDialogue: hasDialogueQuote && trimmedOutside.length > 0,
+  };
+}
+
 export function analyzeProseQuality({
   content,
   rules = [],
   hardRules = null,
   chapterNumber = null,
   maxParagraphChars = 120,
+  maxSentencesPerParagraph = null,
+  strictDialogueLine = false,
 }) {
   const body = stripFrontmatter(content);
   const lines = buildLineIndex(body);
@@ -79,6 +141,33 @@ export function analyzeProseQuality({
         excerpt: trimmed.slice(0, 80),
         suggestion: `建议拆分为短段落（单段不超过 ${maxParagraphChars} 字，对话单独成段）。`,
       });
+    }
+    if (maxSentencesPerParagraph !== null || strictDialogueLine) {
+      const struct = inspectParagraphStructure(trimmed);
+      if (maxSentencesPerParagraph !== null && struct.sentenceCountOutside > maxSentencesPerParagraph) {
+        issues.push({
+          ruleId: 'multi-sentence-paragraph',
+          ruleName: `多句黏连段（要求每段不超过 ${maxSentencesPerParagraph} 句）`,
+          category: 'layout',
+          severity: 'medium',
+          line: i + 1,
+          match: `${struct.sentenceCountOutside} 句`,
+          excerpt: trimmed.slice(0, 80),
+          suggestion: `按「严格一句一段」拆开，让每个动作或句号独立成段。`,
+        });
+      }
+      if (strictDialogueLine && struct.mixedNarrationAndDialogue) {
+        issues.push({
+          ruleId: 'dialogue-mixed-with-narration',
+          ruleName: '对话未独立成行',
+          category: 'layout',
+          severity: 'medium',
+          line: i + 1,
+          match: '对白与旁白混排',
+          excerpt: trimmed.slice(0, 80),
+          suggestion: '将引号对白单独拆成一行，说话人动作或神态另起一段。',
+        });
+      }
     }
   }
 
@@ -168,7 +257,7 @@ async function main() {
   const { positional, flags } = parseArgs(process.argv.slice(2));
   const [chapterFile] = positional;
   if (!chapterFile) {
-    console.error('用法：node check_prose_quality.mjs <chapter.md> [--rules <rules.json>] [--hard-rules <06-硬数字与规则表.json>] [--chapter <N>] [--max-para-chars <120>] [--json]');
+    console.error('用法：node check_prose_quality.mjs <chapter.md> [--rules <rules.json>] [--hard-rules <06-硬数字与规则表.json>] [--chapter <N>] [--max-para-chars <120>] [--max-para-sentences <1>] [--strict-dialogue-line] [--json]');
     process.exit(2);
   }
 
@@ -181,6 +270,10 @@ async function main() {
       hardRules = await readJson(path.resolve(flags['hard-rules']));
     }
     const maxParagraphChars = flags['max-para-chars'] ? Number(flags['max-para-chars']) : 120;
+    const maxSentencesPerParagraph = flags['max-para-sentences'] !== undefined
+      ? Number(flags['max-para-sentences'])
+      : null;
+    const strictDialogueLine = Boolean(flags['strict-dialogue-line']);
     const chapterNumber = flags.chapter ? Number(flags.chapter) : null;
 
     const report = analyzeProseQuality({
@@ -189,6 +282,8 @@ async function main() {
       hardRules,
       chapterNumber,
       maxParagraphChars,
+      maxSentencesPerParagraph,
+      strictDialogueLine,
     });
 
     if (flags.json) {

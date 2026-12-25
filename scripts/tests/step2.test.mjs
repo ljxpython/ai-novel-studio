@@ -19,6 +19,7 @@ import {
   sliceCharacterTimelineBefore,
 } from '../writing/context_pack.mjs';
 import { checkAllFinalizedSettlements, checkChapterSettlement } from '../writing/check_settlement.mjs';
+import { buildAllWrittenSeamCards, buildSeamCard } from '../writing/check_seam.mjs';
 import { lintBookWiki } from '../writing/lint_wiki.mjs';
 import { exportBookToFanqieTxt, formatForFanqie, splitSmartParagraphs } from '../export/export_fanqie.mjs';
 
@@ -142,6 +143,26 @@ test('check_prose_quality: catches anti-ai phrases, leakage, long paragraphs, fo
   const evidence = await verifyEvidenceQuotes(sample, ['他把领带夹摘下来', '不存在的幻觉引文']);
   assert.equal(evidence[0].verified, true);
   assert.equal(evidence[1].verified, false);
+
+  const strictReport = analyzeProseQuality({
+    content: [
+      '# 第1章 排版测试',
+      '',
+      '雨停了。他推开门。',
+      '沈照抬手说道：“这剑得修。”',
+      '他转身看向窗外。',
+      '“多少钱？”',
+    ].join('\n'),
+    rules: [],
+    maxParagraphChars: 80,
+    maxSentencesPerParagraph: 1,
+    strictDialogueLine: true,
+  });
+  const strictIds = strictReport.issues.map((i) => `${i.ruleId}@L${i.line}`);
+  assert.ok(strictIds.includes('multi-sentence-paragraph@L3'));
+  assert.ok(strictIds.includes('dialogue-mixed-with-narration@L4'));
+  assert.ok(!strictIds.some((id) => id.endsWith('@L5')));
+  assert.ok(!strictIds.some((id) => id.endsWith('@L6')));
 });
 
 test('check_foreshadow: detects overdue, due_now, and dormant clues while ignoring resolved items', () => {
@@ -252,6 +273,44 @@ test('context_pack: injects coreContract, layered vol/arc summaries, and tempora
     assert.deepEqual(pack.recentChapterSummaries.map((r) => r.chapter), [2, 3, 4, 5, 6]);
     const keys = Object.keys(pack);
     assert.equal(keys[keys.length - 1], 'voiceAnchors');
+  });
+});
+
+test('check_seam: extracts tail/head paragraphs, sceneTime, openingBridge, and missing-field warnings', async () => {
+  await withTempDir(async (dir) => {
+    await fs.writeFile(path.join(dir, '第0001章-雪夜.md'), '# 第1章 雪夜\n\n雪下大了。\n\n门开了。\n\n古剑在哭。\n', 'utf8');
+    await fs.writeFile(path.join(dir, '第0002章-清晨.md'), '# 第2章 清晨\n\n一夜没合眼。\n\n天亮了。\n\n她擦桌子削掉桌角。\n', 'utf8');
+    await fs.writeFile(
+      path.join(dir, '02-写作计划.json'),
+      JSON.stringify({
+        chapters: [
+          { chapterNumber: 1, title: '雪夜', sceneTime: '第1天·雪夜', status: 'finalized', filePath: '第0001章-雪夜.md' },
+          { chapterNumber: 2, title: '清晨', sceneTime: '第2天·清晨', openingBridge: '先交代消化昨夜古剑哭声', status: 'finalized', filePath: '第0002章-清晨.md' },
+          { chapterNumber: 3, title: '缺失', status: 'in_progress', filePath: '第0003章-不存在.md' },
+        ],
+      }),
+      'utf8',
+    );
+
+    const card = await buildSeamCard(dir, 2, { paragraphs: 2 });
+    assert.equal(card.ok, true);
+    assert.equal(card.previousSceneTime, '第1天·雪夜');
+    assert.equal(card.targetSceneTime, '第2天·清晨');
+    assert.equal(card.openingBridge, '先交代消化昨夜古剑哭声');
+    assert.equal(card.previousTail.length, 2);
+    assert.equal(card.targetHead.length, 2);
+    assert.equal(card.warnings.length, 0);
+    assert.equal(card.reviewQuestions.length, 4);
+
+    const pack = await buildContextPack(dir, 2);
+    assert.equal(pack.seamContract.previousSceneTime, '第1天·雪夜');
+    assert.equal(pack.seamContract.targetSceneTime, '第2天·清晨');
+    assert.equal(pack.seamContract.openingBridge, '先交代消化昨夜古剑哭声');
+
+    const all = await buildAllWrittenSeamCards(dir);
+    assert.equal(all.pairCount, 2);
+    assert.equal(all.ok, false); // 第 3 章文件不存在
+    assert.ok(all.warningCount >= 2);
   });
 });
 

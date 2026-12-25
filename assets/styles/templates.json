@@ -8,9 +8,11 @@
       "genres": ["都市", "重生", "神豪", "系统", "脑洞"],
       "recommendedWordsPerChapter": 2000,
       "paragraphRule": {
-        "maxCharsPerParagraph": 110,
+        "maxCharsPerParagraph": 80,
+        "maxSentencesPerParagraph": 1,
+        "singleSentenceParagraph": true,
         "dialogueOnOwnLine": true,
-        "style": "一句或两句一段，手机竖屏易读，关键反转与钩子单独成段。"
+        "style": "严格一句一段，对话独立成行，关键反转与钩子单独成段。"
       },
       "pacing": "开篇即冲突，每 2-3 章小爽点，每 10 章大高潮，绝不隔夜憋屈。",
       "dialogueStyle": "短促、直白、有火药味，避免书面长句和绕弯说教。",
@@ -68,9 +70,11 @@
       "genres": ["仙侠", "奇幻", "历史", "科幻", "争霸"],
       "recommendedWordsPerChapter": 3200,
       "paragraphRule": {
-        "maxCharsPerParagraph": 180,
+        "maxCharsPerParagraph": 120,
+        "maxSentencesPerParagraph": 1,
+        "singleSentenceParagraph": true,
         "dialogueOnOwnLine": true,
-        "style": "叙事沉稳有层次，适合 500-1000 章分卷展开。"
+        "style": "默认一句一段、对话独立成行，兼顾手机竖屏易读性与分卷史诗层次。"
       },
       "pacing": "按卷与弧推进，多线伏笔长距呼应，大高潮后允许短暂沉淀。",
       "dialogueStyle": "按阵营、身份和时代背景严格区分语域与口吻。",
@@ -113,9 +117,11 @@
       "genres": ["规则怪谈", "无限流", "都市脑洞", "幕后流", "科幻未来"],
       "recommendedWordsPerChapter": 2300,
       "paragraphRule": {
-        "maxCharsPerParagraph": 120,
+        "maxCharsPerParagraph": 80,
+        "maxSentencesPerParagraph": 1,
+        "singleSentenceParagraph": true,
         "dialogueOnOwnLine": true,
-        "style": "冷静叙述搭配荒诞事实，反差包袱单独成行。"
+        "style": "严格一句一段、对话独立成行，冷静叙述搭配荒诞事实，反差包袱单独成行。"
       },
       "pacing": "用一本正经的逻辑解构离谱危机，每次反转既荒诞又自洽。",
       "dialogueStyle": "一本正经地胡说或极度务实的冷静吐槽，克制不尬笑。",

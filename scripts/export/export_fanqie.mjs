@@ -77,6 +77,15 @@ export function formatForFanqie(markdown, { minSplitLength = 42 } = {}) {
 
 export async function exportBookToFanqieTxt(bookDir, outputPath, options = {}) {
   const plan = await readJson(path.join(bookDir, '02-写作计划.json'));
+  let minSplitLength = options.minSplitLength;
+  if (minSplitLength === undefined) {
+    try {
+      const bookMeta = await readJson(path.join(bookDir, 'book.json'));
+      minSplitLength = bookMeta.singleSentenceParagraph ? 1 : 42;
+    } catch {
+      minSplitLength = 42;
+    }
+  }
   const chapters = [...(plan.chapters ?? [])].sort(
     (a, b) => Number(a.number ?? a.chapterNumber) - Number(b.number ?? b.chapterNumber),
   );
@@ -90,7 +99,7 @@ export async function exportBookToFanqieTxt(bookDir, outputPath, options = {}) {
     const raw = await fs.readFile(chPath, 'utf8');
     const num = Number(ch.number ?? ch.chapterNumber);
     const title = ch.title ? `第${num}章 ${ch.title}` : `第${num}章`;
-    chunks.push(`${title}\n\n${formatForFanqie(raw, options).trim()}`);
+    chunks.push(`${title}\n\n${formatForFanqie(raw, { ...options, minSplitLength }).trim()}`);
   }
   const output = `${chunks.join('\n\n\n')}\n`;
   await fs.mkdir(path.dirname(outputPath), { recursive: true });

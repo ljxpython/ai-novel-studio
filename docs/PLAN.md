@@ -213,3 +213,4 @@ ai-novel-studio/
 2. **技术栈**：审阅台和脚本延续零依赖 Node.js ESM（本机 Node `v22.22.2`），无需 `npm install`。
 3. **不维护旧库兼容**：不编写 Pagekin 导入器，不搬运旧小说，直接围绕全新纯净工作流构建。
 4. **Tier 2 向量检索插件时机**：MVP 阶段先跑通 LLM Wiki + 结构化账本 + 四级折叠记忆 + 本地 BM25/`rg` 检索，仅保留 `retrieveKnowledge(query, scope)` 抽象口子，不提前引入外部向量库依赖。
+5. **相关专题文档**：`docs/LONG_FORM_120W_PROTOCOL.md`（120 万字长篇分阶段防偏移协议）、`docs/ITERATIVE_NOVEL_ENGINEERING.md`（像写代码一样 TDD/CI 推进长篇的方法论）、`docs/ASYNC_DIALOGUE_AND_REMOTE.md`（异步留言与远端部署）。

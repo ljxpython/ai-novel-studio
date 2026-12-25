@@ -117,15 +117,45 @@ npm run workbench:detach
 
 ---
 
-## 三、在终端里怎么使用 Skill？
+## 三、在对话里最常用哪些 Skill 与维护机制？（怎么触发 & 什么时候用）
 
-Skill 本质上是「写给 AI 的标准操作手册」，**不需要背复杂命令**。打开本目录后，Antigravity / Claude Code / Codex 会自动读取 `AGENTS.md` / `CLAUDE.md` 和 `.agents/skills/`：
+本项目默认面向 **Claude Code / Antigravity / Codex 等对话框式聊天**。Skill 本质上是「写给 AI 的标准操作手册」，你不用背命令，打开项目目录后 AI 会自动读取 `AGENTS.md` / `CLAUDE.md` 和 `.agents/skills/`。
+
+### 1. 本项目内置的两个核心 Skill
+
+| Skill（位于 `.agents/skills/`） | 核心职责 | 对话里怎么触发（直接这么说） | 什么时候用 |
+| :--- | :--- | :--- | :--- |
+| **`chinese-novelist`** | 开书立项、三层设定问答、人物/大纲/蓝图规划、逐章创作清单（阶段 A–D）、文风校准、写后扩充与字数复核 | • `使用 chinese-novelist 帮我开一本新书`<br>• `按大纲和文风基准写第 3 章`<br>• `帮我把第 2 章按批注修稿` | 立项、做规划、写正文、修稿、检查章节完整度时 |
+| **`karpathy-llm-wiki`** | 编译式设定记忆库（`raw/` → `wiki/`），负责 `Query`（索引导航）、`Ingest`（定稿增量入库）、`Lint`（设定体检） | • `查一下 wiki 里关于林澈和赵宇的已知关系`<br>• `把第 3 章定稿 Ingest 进 wiki`<br>• `用 karpathy-llm-wiki 对 books/<书名> 做 Lint 体检` | 查旧设定防剧透、**单章定稿后**沉淀正史、每 10 章/每卷体检时 |
+
+> **多智能体说明**：`chinese-novelist` 原版设计里包含了串行（`serial`）、子 Agent 并行（`subagent-parallel`）和团队协作（`agent-teams`）三种模式，第四阶段校验也采用“主 Agent 派发、worker 修复”的分工。但**长篇（≥ 30 章）写正文时**，本项目 `AGENTS.md` 会覆盖原版的“一口气狂写”，优先走串行滚动推进以防跨章断层；多智能体更适合用于并行质检审查、资料调研和独立章定点修复。
+
+### 2. 保证可读性、不偏文意、内容完整的维护机制与触发时机
+
+除了两个 Skill，项目还内置了一组确定性脚本门禁（主要由 AI 在对话中自动调用，也可手动运行），确保每一步有据可查、不靠“提示词祈祷”：
+
+| 维护目标 | 对应 Skill / 脚本门禁 | 精确触发时机 | 一句话触发话术 |
+| :--- | :--- | :--- | :--- |
+| **开篇不跑偏、一直对齐核心主题** | `context:pack`（自动带上 `coreContract` 核心契约 ≤ 300 字 + 卷/弧/近 5 章摘要 + 语态锚点） | **每章动笔前**（必跑） | `先跑 context:pack 再写第 N 章` |
+| **不剧透、不写错人物已知与状态** | `karpathy-llm-wiki` **`Query`** + `05-角色状态时间线.json`（严格 `< N` 时序围栏） | **每章动笔前** & **规划下一批蓝图前** | `先查 wiki 和角色时间线，确认第 N 章前他们各知道什么` |
+| **内容完整、字数达标、不注水** | `chinese-novelist` `chapter-checklist.md` + `check:wordcount` + `check:project` | **每章初稿写完后** | `按逐章清单核对事件完整度并检查字数` |
+| **可读性好、去 AI 味、手机竖屏好读** | `check:prose`（`assets/anti-ai/rules.json` 7 类规则 + 禁用别名 + 已退场角色 + 超长段落 + 自报数字提示） | **每章初稿写完后** & **改稿后** | `跑去 AI 味质检，检查套话、禁用别名、长段落和自报数字` |
+| **伏笔不丢、不烂尾** | `check:foreshadow`（扫描逾期 / 当章到期 / 沉寂伏笔） | **每章动笔前/写后** & **每 10 章体检时** | `检查 04-伏笔账本 是否有到期或沉寂伏笔` |
+| **不偏文意、跨章时辰与情绪无缝** | `check:seam`（抽取 `N-1` 末尾与 `N` 开头 + `sceneTime` + `openingBridge`）+ 必答 4 问审查 | **每章写完、定稿结账前** | `跑 check:seam 核对上章结尾和本章开头的衔接` |
+| **防废案污染正史、防手改未同步** | `karpathy-llm-wiki` **`Ingest`** + `check:settlement`（核验正文、字数、`content_hash`、摘要、`wiki/log.md`） | **仅在章节确认定稿后**（未定稿草稿禁止 Ingest！） | `第 N 章已定稿，执行 Ingest 并跑 check:settlement 结账` |
+| **防人类手改被 AI 误覆盖** | `guard`（`write_guard.mjs` 锁状态 + hash 冲突拦截 + 自动快照 Diff） | **每次改写正文前**（已 `locked: true` 严禁覆盖） | `锁定第 N 章` / `改稿前先走 write_guard 快照` |
+| **跨卷不吃书、设定自洽** | `karpathy-llm-wiki` **`Lint`** + `lint:wiki`（断链、孤立页、未入索引、禁用别名、已退场仍标 active）+ `check:evidence` | **每 10 章弧折叠时**、**每卷收官时**、**作者主动发起时** | `做一次第 1–10 章的弧折叠和 wiki Lint 体检` |
+| **手机端阅读排版** | `export:fanqie`（智能短段落切分，保护引号内对话） | **发布连载或预览导出时** | `导出已定稿章节为番茄短段 txt` |
+
+> **排版约定提醒**：主流网文阅读习惯为 **短段 / 一句话一段（对话独立成行）**。在动笔写正文前请确认本书 `03-文风基准.md` 的段落上限与断段习惯，详见 [120 万字长篇分阶段防偏移运行协议](./docs/LONG_FORM_120W_PROTOCOL.md)。
+
+### 3. 三种调用层级
 
 | 使用层级 | 怎么用 | 说明 |
 | :--- | :--- | :--- |
-| **1. 自然语言（最常用）** | • `使用 chinese-novelist 帮我开一本新书`<br>• `按 AGENTS.md 写第 3 章`<br>• `用 karpathy-llm-wiki 对 books/<书名> 做 Lint 体检`<br>• `看下前端留言` / `处理待办` | 直接打字就行，AI 会自己按对应 Skill 的流程文档推进 |
-| **2. 显式引用（按工具）** | 在提示词里直接点名 `.agents/skills/chinese-novelist/SKILL.md` 或使用工具自带的 `/skill-name` | 希望强制走某套规范时使用 |
-| **3. 确定性 CLI 脚本** | 见下方命令速查表 | 主要由 AI 在背后自动调用（防幻觉、防吃书、锁章节），你也可以手动跑 |
+| **1. 自然语言（最常用）** | • `使用 chinese-novelist 帮我开一本新书`<br>• `按 AGENTS.md 写第 3 章`<br>• `用 karpathy-llm-wiki 对 books/<书名> 做 Lint 体检`<br>• `看下前端留言` / `处理待办` | 直接在聊天框里说就行，AI 会自己按规则调用对应手册和脚本 |
+| **2. 显式引用（按工具）** | 在提示词里点名 `.agents/skills/chinese-novelist/SKILL.md` 或使用工具自带的 `/skill-name` | 希望强制严格按某套规范执行时使用 |
+| **3. 确定性 CLI 脚本** | 见下方命令速查表 | 主要由 AI 在背后自动执行，你也可以随时手动复核 |
 
 ---
 
@@ -226,6 +256,7 @@ npm run test:wiki
 ## 七、更多文档
 
 - [架构与实施方案（PLAN.md）](./docs/PLAN.md)
+- [像写代码一样写长篇：迭代式小说工程方法论（ITERATIVE_NOVEL_ENGINEERING.md）](./docs/ITERATIVE_NOVEL_ENGINEERING.md)
 - [120 万字长篇分阶段防偏移运行协议（LONG_FORM_120W_PROTOCOL.md）](./docs/LONG_FORM_120W_PROTOCOL.md)
 - [异步对话信箱与远端部署规划（ASYNC_DIALOGUE_AND_REMOTE.md）](./docs/ASYNC_DIALOGUE_AND_REMOTE.md)
 - [Agent 协作规则（AGENTS.md）](./AGENTS.md)

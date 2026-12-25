@@ -141,6 +141,12 @@ export async function createBookProject(workspace, options = {}) {
   const references = String(options.references ?? style.referenceNotes ?? '').trim();
   const premise = String(options.premise ?? '').trim();
   const coreContract = String(options.coreContract ?? '').trim().slice(0, 300);
+  const singleSentenceParagraph = options.singleSentenceParagraph !== undefined
+    ? Boolean(options.singleSentenceParagraph)
+    : (style.paragraphRule?.singleSentenceParagraph ?? true);
+  const dialogueOnOwnLine = options.dialogueOnOwnLine !== undefined
+    ? Boolean(options.dialogueOnOwnLine)
+    : (style.paragraphRule?.dialogueOnOwnLine ?? true);
   const includeSample = Boolean(options.includeSample);
   const now = new Date().toISOString();
 
@@ -164,7 +170,10 @@ export async function createBookProject(workspace, options = {}) {
     styleName: style.name,
     targetChapters,
     minWordsPerChapter,
-    maxParagraphChars: style.paragraphRule?.maxCharsPerParagraph ?? 110,
+    maxParagraphChars: style.paragraphRule?.maxCharsPerParagraph ?? 80,
+    maxSentencesPerParagraph: singleSentenceParagraph ? 1 : (style.paragraphRule?.maxSentencesPerParagraph ?? null),
+    singleSentenceParagraph,
+    dialogueOnOwnLine,
     protagonist,
     goldenFinger,
     references,
@@ -192,14 +201,14 @@ export async function createBookProject(workspace, options = {}) {
 
   await fs.writeFile(
     path.join(targetDir, '03-文风基准.md'),
-    `# 文风基准与红线\n\n- 绑定文风：**${style.name}**（\`${style.id}\`）\n- 目标读者：${audience} | 叙事视角：${pov} | 目标平台：${platform}\n- 节奏：${style.pacing}\n- 对话：${style.dialogueStyle}\n- 情绪：${style.emotionPolicy}\n- 章末钩子：${style.endingHook}\n- 单段建议上限：${style.paragraphRule?.maxCharsPerParagraph ?? 110} 字\n${references ? `\n## 参考作品与禁区\n${references}\n` : ''}\n## 全书红线\n- 严禁出现 AI 自述、占位符和模板化套话。\n- 关键道具、金额、时间节点必须与 \`06-硬数字与规则表.json\` 保持一致。\n- 锁定章节（\`locked: true\`）禁止 Agent 覆盖。\n\n## 校准段落\n（第 1 章定稿后，摘录 600–1000 字最佳语态段落放于此处，防跨章文风漂移。）\n`,
+    `# 文风基准与红线\n\n- 绑定文风：**${style.name}**（\`${style.id}\`）\n- 目标读者：${audience} | 叙事视角：${pov} | 目标平台：${platform}\n- 节奏：${style.pacing}\n- 对话：${style.dialogueStyle}\n- 情绪：${style.emotionPolicy}\n- 章末钩子：${style.endingHook}\n- 单段建议上限：${style.paragraphRule?.maxCharsPerParagraph ?? 80} 字\n- 排版铁律：${singleSentenceParagraph ? '**严格一句一段**' : '短段落为主'}${dialogueOnOwnLine ? ' + **对话独立成行**' : ''}\n${references ? `\n## 参考作品与禁区\n${references}\n` : ''}\n## 全书红线\n- 严禁出现 AI 自述、占位符和模板化套话。\n- 关键道具、金额、时间节点必须与 \`06-硬数字与规则表.json\` 保持一致。\n- 锁定章节（\`locked: true\`）禁止 Agent 覆盖。\n\n## 校准段落\n（第 1 章定稿后，摘录 600–1000 字最佳语态段落放于此处，防跨章文风漂移。）\n`,
     'utf8',
   );
 
   const sampleChapters = [];
   if (includeSample) {
-    const ch1Text = `# 第1章 雨夜异变\n\n会议室的门刚合上，林澈就听见里面传来赵宇的笑声。\n\n桌上那张确认单还摊着，签名栏被人模仿得七八分像。\n\n他嘴角勾起一抹弧度，眼神中闪过一丝冷意，顺手把领带夹摘了下来——其实抽屉里那枚袖扣也被赵宇顺走了。\n\n“年轻人吃亏是福。”赵宇端着咖啡踱过来。\n\n林澈没接话，拿起纸箱转身出门。\n\n窗外暴雨砸得玻璃发响，这一段故意写得很长用来演示手机竖屏模式下的超长段落预警效果。${'他走在雨里把每一笔账重新算了一遍，心里很清楚明早十点就是反击的时刻。'.repeat(4)}\n\n零点整，旧终端黑屏重启，屏幕上弹出三条红色标题。\n`;
-    const ch2Text = `# 第2章 第一桶金\n\n清晨六点，林澈先到了旧货街拐角。\n\n他按着昨晚记下的特征，花了五百块拿下那枚不起眼的错版币。\n\n“五百？”摊主盯着他看了两秒，“行，算你识货。”\n\n刚走出巷口，手机震了一下。\n\n买家回话了：“七十万，现在过来验货。”\n`;
+    const ch1Text = `# 第1章 雨夜异变\n\n会议室的门刚合上，林澈就听见里面传来赵宇的笑声。\n\n桌上那张确认单还摊着，签名栏被人模仿得七八分像。\n\n他嘴角勾起一抹弧度，眼神中闪过一丝冷意，顺手把领带夹摘了下来——其实抽屉里那枚袖扣也被赵宇顺走了。\n\n赵宇端着咖啡踱过来。\n\n“年轻人吃亏是福。”\n\n林澈没接话，拿起纸箱转身出门。\n\n窗外暴雨砸得玻璃发响，这一段故意写得很长用来演示手机竖屏模式下的超长段落预警效果。${'他走在雨里把每一笔账重新算了一遍，心里很清楚明早十点就是反击的时刻。'.repeat(2)}\n\n零点整，旧终端黑屏重启，屏幕上弹出三条红色标题。\n`;
+    const ch2Text = `# 第2章 第一桶金\n\n清晨六点，林澈先到了旧货街拐角。\n\n他按着昨晚记下的特征，花了五百块拿下那枚不起眼的错版币。\n\n摊主盯着他看了两秒。\n\n“五百？”\n\n摊主咧嘴笑了一声。\n\n“行，算你识货。”\n\n刚走出巷口，手机震了一下。\n\n买家回话了。\n\n“七十万，现在过来验货。”\n`;
     await fs.writeFile(path.join(targetDir, '第0001章-雨夜异变.md'), ch1Text, 'utf8');
     await fs.writeFile(path.join(targetDir, '第0002章-第一桶金.md'), ch2Text, 'utf8');
     sampleChapters.push(

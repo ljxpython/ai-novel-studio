@@ -14,16 +14,16 @@ const paginate=(items,page,size)=>{
   return {page,pages,visible:items.slice((page-1)*size,page*size)};
 };
 const fmtDate=iso=>{try{return new Date(iso).toLocaleDateString('zh-CN');}catch{return '';}};
-const statusNames={pending:'规划中',in_progress:'写作中',validating:'校验中',completed:'已完成',failed:'需修复',needs_sync:'状态待同步'};
+const statusNames={pending:'规划中',in_progress:'写作中',validating:'校验中',completed:'已完成',finalized:'已定稿',failed:'需修复',needs_sync:'状态待同步'};
 /* 状态术语的悬浮解释：新用户往往不知道「校验中」意味着什么 */
-const statusTitles={pending:'规划中：已列入写作计划，尚未动笔',in_progress:'写作中：Agent 正在撰写本章',validating:'校验中：正文已写好，等待摘要落盘与状态收尾（由写作流程自动推进）',completed:'已完成：正文、字数与摘要均已通过',failed:'需修复：字数或校验未通过，等待修复',needs_sync:'状态待同步：正文文件与写作计划的状态不一致'};
+const statusTitles={pending:'规划中：已列入写作计划，尚未动笔',in_progress:'写作中：Agent 正在撰写本章',validating:'校验中：正文已写好，等待摘要落盘与状态收尾（由写作流程自动推进）',completed:'已完成：正文、字数与摘要均已通过',finalized:'已定稿：正文、字数、摘要与结账均已通过',failed:'需修复：字数或校验未通过，等待修复',needs_sync:'状态待同步：正文文件与写作计划的状态不一致'};
 const shelfStages={planning:'规划中',in_progress:'写作中',validating:'校验中',needs_attention:'需修复',completed:'已完成'};
 const shelfStageHints={planning:'整本书尚在规划，未开始写正文',in_progress:'整本书正在写作中',validating:'全稿已写完，正在做章节校验与收尾（由写作流程自动推进）',needs_attention:'有章节未通过校验，等待修复',completed:'全稿完成并通过校验'};
 const stateOf=c=>c.effectiveStatus||'pending';
 const needsRepair=c=>stateOf(c)==='failed'||stateOf(c)==='needs_sync'||(c.recordedStatus==='completed'&&(c.summarySource==='missing'||c.actualWordCountPass===false));
 
 /* 墨条：一格一章，颜色即状态。interactive=进度页可点；mini=侧栏概览；rail=阅读器定位轨。超过 60 章按 10 章合并成格。 */
-const groupRank={failed:0,needs_sync:1,in_progress:2,validating:3,pending:4,completed:5};
+const groupRank={failed:0,needs_sync:1,in_progress:2,validating:3,pending:4,completed:5,finalized:5};
 export function inkbar(project,{interactive=false,rail=false,currentId=null}={}){
   const chapters=project.chapters;
   const emitCell=({state,label,jump,current})=>{
@@ -89,7 +89,7 @@ export function summaryCoverage(project){
 }
 
 const repairFilters={needs_sync:'状态待同步',summary_missing:'缺少摘要',word_fail:'字数不足'};
-const matches=(c,key)=>key==='all'||(key==='repair'?needsRepair(c):key==='needs_sync'?stateOf(c)==='needs_sync':key==='summary_missing'?c.recordedStatus==='completed'&&c.summarySource==='missing':key==='word_fail'?c.actualWordCountPass===false:stateOf(c)===key);
+const matches=(c,key)=>key==='all'||(key==='completed'?(stateOf(c)==='completed'||stateOf(c)==='finalized'):key==='repair'?needsRepair(c):key==='needs_sync'?stateOf(c)==='needs_sync':key==='summary_missing'?c.recordedStatus==='completed'&&c.summarySource==='missing':key==='word_fail'?c.actualWordCountPass===false:stateOf(c)===key);
 
 export function progress(project,filter='all',changedDocs=null,page=1,pageSize=10,markId=null){
   const filters={all:'全部',pending:'规划中',in_progress:'写作中',validating:'校验中',repair:'需修复',completed:'已完成'};

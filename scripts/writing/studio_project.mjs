@@ -1,0 +1,291 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { fileExists, readJson, sha256, writeJsonAtomic } from './lib/common.mjs';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const STYLE_TEMPLATES_PATH = path.join(REPO_ROOT, 'assets/styles/templates.json');
+
+export async function loadStyleTemplates() {
+  if (!(await fileExists(STYLE_TEMPLATES_PATH))) return [];
+  const data = await readJson(STYLE_TEMPLATES_PATH);
+  return Array.isArray(data.styles) ? data.styles : [];
+}
+
+function sanitizeBookName(rawName) {
+  const cleaned = String(rawName ?? '')
+    .trim()
+    .replace(/[\\/:*?"<>|]/g, '-')
+    .replace(/\.+$/g, '')
+    .trim();
+  if (!cleaned || cleaned === '.' || cleaned === '..') {
+    throw Object.assign(new Error('书名不能为空或包含非法路径字符'), { status: 400 });
+  }
+  return cleaned;
+}
+
+export async function createBookProject(workspace, options = {}) {
+  const title = sanitizeBookName(options.title);
+  const targetDir = path.join(path.resolve(workspace), title);
+  if (await fileExists(targetDir)) {
+    throw Object.assign(new Error(`作品目录「${title}」已存在`), { status: 409 });
+  }
+
+  const styles = await loadStyleTemplates();
+  const styleId = options.styleId || styles[0]?.id || 'fanqie-fast-payoff';
+  const style = styles.find((s) => s.id === styleId) || styles[0] || {
+    id: 'fanqie-fast-payoff',
+    name: '番茄快节奏爽文',
+    recommendedWordsPerChapter: 2000,
+    pacing: '开篇即冲突，每章留钩子。',
+    dialogueStyle: '短促直白。',
+    emotionPolicy: '动作与结果体现情绪。',
+    endingHook: '停在悬念或反转瞬间。',
+    paragraphRule: { maxCharsPerParagraph: 110 },
+  };
+
+  const targetChapters = Math.max(1, Math.min(3000, Number(options.targetChapters) || 100));
+  const minWordsPerChapter = Math.max(300, Math.min(20000, Number(options.minWordsPerChapter) || style.recommendedWordsPerChapter || 2000));
+  const genre = String(options.genre ?? '都市脑洞').trim() || '都市脑洞';
+  const premise = String(options.premise ?? '').trim();
+  const includeSample = Boolean(options.includeSample);
+  const now = new Date().toISOString();
+
+  await fs.mkdir(path.join(targetDir, 'wiki', 'characters'), { recursive: true });
+  await fs.mkdir(path.join(targetDir, 'wiki', 'factions'), { recursive: true });
+  await fs.mkdir(path.join(targetDir, 'wiki', 'locations'), { recursive: true });
+  await fs.mkdir(path.join(targetDir, 'raw'), { recursive: true });
+  await fs.mkdir(path.join(targetDir, 'summaries'), { recursive: true });
+  await fs.mkdir(path.join(targetDir, 'reviews'), { recursive: true });
+
+  await writeJsonAtomic(path.join(targetDir, 'book.json'), {
+    schemaVersion: 1,
+    title,
+    genre,
+    styleId: style.id,
+    styleName: style.name,
+    targetChapters,
+    minWordsPerChapter,
+    maxParagraphChars: style.paragraphRule?.maxCharsPerParagraph ?? 110,
+    premise,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  await fs.writeFile(
+    path.join(targetDir, '00-人物档案.md'),
+    includeSample
+      ? `# 人物档案\n\n## 主角\n\n### 林澈\n- 定位：底层数据分析师，意外得到能预判明日异常信息的旧终端。\n- 说话风格：「行，账算清楚就行。」\n- 核心信条：有仇当场报，打脸不过夜。\n\n## 反派\n\n### 赵宇\n- 定位：部门总监，抢功甩锅。\n- 说话风格：「年轻人吃亏是福。」\n`
+      : `# 人物档案\n\n## 主角\n\n### 待定主角\n- 定位：\n- 说话风格：\n- 核心目标：\n\n## 反派\n\n## 配角\n`,
+    'utf8',
+  );
+
+  await fs.writeFile(
+    path.join(targetDir, '01-大纲.md'),
+    includeSample
+      ? `# 大纲与设定词典\n\n## 故事前提\n${premise || '主角在被裁员当晚拿到能提前看见 24 小时异常新闻的旧终端，以信息差破局逆袭。'}\n\n## 章节规划\n\n### 第 1 章：雨夜异变\n- 核心事件：被抢功裁员，旧终端零点重启刷出三条异常热搜。\n- 悬念钩子：第一条热搜指向明早的旧货街。\n\n### 第 2 章：第一桶金\n- 核心事件：主角提前布局捡漏，打脸势利前任与上司。\n- 悬念钩子：赵宇背后的资本浮出水面。\n`
+      : `# 大纲与设定词典\n\n## 故事前提\n${premise || '待补充核心创意与卖点。'}\n\n## 世界观与核心规则\n- \n\n## 设定词典\n| 名词 | 首次出现章 | 读者已知 | 计划揭示章 |\n| --- | --- | --- | --- |\n\n## 章节规划\n`,
+    'utf8',
+  );
+
+  await fs.writeFile(
+    path.join(targetDir, '03-文风基准.md'),
+    `# 文风基准与红线\n\n- 绑定文风：**${style.name}**（\`${style.id}\`）\n- 节奏：${style.pacing}\n- 对话：${style.dialogueStyle}\n- 情绪：${style.emotionPolicy}\n- 章末钩子：${style.endingHook}\n- 单段建议上限：${style.paragraphRule?.maxCharsPerParagraph ?? 110} 字\n\n## 全书红线\n- 严禁出现 AI 自述、占位符和模板化套话。\n- 关键道具、金额、时间节点必须与 \`06-硬数字与规则表.json\` 保持一致。\n- 锁定章节（\`locked: true\`）禁止 Agent 覆盖。\n\n## 校准段落\n（第 1 章定稿后，摘录 600–1000 字最佳语态段落放于此处，防跨章文风漂移。）\n`,
+    'utf8',
+  );
+
+  const sampleChapters = [];
+  if (includeSample) {
+    const ch1Text = `# 第1章 雨夜异变\n\n会议室的门刚合上，林澈就听见里面传来赵宇的笑声。\n\n桌上那张确认单还摊着，签名栏被人模仿得七八分像。\n\n他嘴角勾起一抹弧度，眼神中闪过一丝冷意，顺手把领带夹摘了下来——其实抽屉里那枚袖扣也被赵宇顺走了。\n\n“年轻人吃亏是福。”赵宇端着咖啡踱过来。\n\n林澈没接话，拿起纸箱转身出门。\n\n窗外暴雨砸得玻璃发响，这一段故意写得很长用来演示手机竖屏模式下的超长段落预警效果。${'他走在雨里把每一笔账重新算了一遍，心里很清楚明早十点就是反击的时刻。'.repeat(4)}\n\n零点整，旧终端黑屏重启，屏幕上弹出三条红色标题。\n`;
+    const ch2Text = `# 第2章 第一桶金\n\n清晨六点，林澈先到了旧货街拐角。\n\n他按着昨晚记下的特征，花了五百块拿下那枚不起眼的错版币。\n\n“五百？”摊主盯着他看了两秒，“行，算你识货。”\n\n刚走出巷口，手机震了一下。\n\n买家回话了：“七十万，现在过来验货。”\n`;
+    await fs.writeFile(path.join(targetDir, '第0001章-雨夜异变.md'), ch1Text, 'utf8');
+    await fs.writeFile(path.join(targetDir, '第0002章-第一桶金.md'), ch2Text, 'utf8');
+    sampleChapters.push(
+      {
+        chapterNumber: 1,
+        title: '雨夜异变',
+        status: 'in_progress',
+        locked: false,
+        wordCount: ch1Text.replace(/\s+/g, '').length,
+        wordCountPass: true,
+        content_hash: sha256(ch1Text),
+        filePath: '第0001章-雨夜异变.md',
+        characters: ['林澈', '赵宇'],
+      },
+      {
+        chapterNumber: 2,
+        title: '第一桶金',
+        status: 'in_progress',
+        locked: false,
+        wordCount: ch2Text.replace(/\s+/g, '').length,
+        wordCountPass: false,
+        content_hash: sha256(ch2Text),
+        filePath: '第0002章-第一桶金.md',
+        characters: ['林澈'],
+      },
+    );
+  }
+
+  await writeJsonAtomic(path.join(targetDir, '02-写作计划.json'), {
+    novelName: title,
+    title,
+    genre,
+    totalChapters: targetChapters,
+    targetChapters,
+    minWordsPerChapter,
+    writingMode: 'serial',
+    chapters: sampleChapters,
+  });
+
+  await writeJsonAtomic(path.join(targetDir, '04-伏笔账本.json'), {
+    schemaVersion: 1,
+    dormantThresholdChapters: 5,
+    items: includeSample
+      ? [
+          {
+            id: 'fs_01',
+            title: '旧终端凌晨重启的真实来源',
+            plantedChapter: 1,
+            lastMentionedChapter: 1,
+            expectedResolveChapter: 30,
+            status: 'open',
+            notes: '全书主线核心暗线。',
+          },
+          {
+            id: 'fs_02',
+            title: '赵宇偷走的确认单底稿',
+            plantedChapter: 1,
+            lastMentionedChapter: 1,
+            expectedResolveChapter: 1,
+            status: 'open',
+            notes: '演示逾期提醒效果。',
+          },
+        ]
+      : [],
+  });
+
+  await writeJsonAtomic(path.join(targetDir, '05-角色状态时间线.json'), {
+    schemaVersion: 1,
+    events: includeSample
+      ? [
+          {
+            chapter: 1,
+            character: '林澈',
+            location: '城中村出租屋',
+            status: '被裁员，激活旧终端',
+            known_facts: ['旧终端零点刷新三条异常热搜'],
+            inventory_or_money: '存款约 2.3 万',
+          },
+        ]
+      : [],
+  });
+
+  await writeJsonAtomic(path.join(targetDir, '06-硬数字与规则表.json'), {
+    schemaVersion: 1,
+    canonicalTerms: includeSample
+      ? [{ canonical: '领带夹', forbiddenAliases: ['袖扣'] }]
+      : [],
+    exitedCharacters: [],
+  });
+
+  await fs.writeFile(
+    path.join(targetDir, '99-章节摘要.md'),
+    includeSample
+      ? `# 章节摘要\n\n## 第1章 雨夜异变\n林澈被总监赵宇抢功裁员，当晚旧终端重启并刷出三条红色热搜。林澈决定从第一条热搜入手反击。\n\n## 第2章 第一桶金\n林澈在旧货街花五百元捡漏错版币，买家报价七十万，完成启动资金积累。\n`
+      : '# 章节摘要\n',
+    'utf8',
+  );
+
+  await fs.writeFile(
+    path.join(targetDir, 'wiki', 'index.md'),
+    includeSample
+      ? `# ${title} · Wiki 索引\n\n## 角色\n- [[林澈]]：主角，信息差破局者\n- [[赵宇]]：前期反派，部门总监\n`
+      : `# ${title} · Wiki 索引\n\n（每定稿一章后，由 Agent 执行 Ingest 更新此索引与实体页。）\n`,
+    'utf8',
+  );
+  await fs.writeFile(
+    path.join(targetDir, 'wiki', 'log.md'),
+    `# Wiki 变更日志\n\n- ${now.slice(0, 10)} 初始化作品 Wiki。\n`,
+    'utf8',
+  );
+  if (includeSample) {
+    await fs.writeFile(
+      path.join(targetDir, 'wiki', 'characters', '林澈.md'),
+      `---\nchapter: 1\n---\n# 林澈\n\n- 身份：前数据分析师\n- 关键关联：[[赵宇]]\n- 现状：第 1 章激活旧终端，第 2 章拿下第一桶金。\n`,
+      'utf8',
+    );
+  }
+
+  await writeJsonAtomic(path.join(targetDir, 'inbox.json'), {
+    schemaVersion: 1,
+    tasks: includeSample
+      ? [
+          {
+            id: `task_${Date.now()}`,
+            type: 'revise_chapter',
+            chapterNumber: 1,
+            prompt: '根据质检报告去掉 AI 套话、统一“领带夹”、拆分超长段落。',
+            status: 'pending',
+            createdAt: now,
+          },
+        ]
+      : [],
+  });
+
+  await writeJsonAtomic(path.join(targetDir, 'dialogues.json'), {
+    schemaVersion: 1,
+    threads: includeSample
+      ? [
+          {
+            id: `th_${Date.now()}`,
+            title: '第 1 章结尾钩子力度够不够？',
+            chapterNumber: 1,
+            excerpt: '零点整，旧终端黑屏重启，屏幕上弹出三条红色标题。',
+            status: 'open',
+            createdAt: now,
+            updatedAt: now,
+            messages: [
+              {
+                id: `msg_${Date.now()}`,
+                role: 'user',
+                author: '作者',
+                content: '这里直接甩三条红色标题，要不要顺手露第一条热搜内容吊胃口？',
+                status: 'unread',
+                createdAt: now,
+              },
+            ],
+          },
+        ]
+      : [],
+  });
+
+  return { title, path: targetDir, styleId: style.id, includeSample };
+}
+
+export async function saveChapterSnapshot(projectDir, chapterNumber, content) {
+  const snapDir = path.join(projectDir, 'reviews', '.snapshots');
+  await fs.mkdir(snapDir, { recursive: true });
+  const snapPath = path.join(snapDir, `ch${String(chapterNumber).padStart(4, '0')}.prev.md`);
+  await fs.writeFile(snapPath, content, 'utf8');
+  return snapPath;
+}
+
+export function buildLineDiff(beforeText, afterText) {
+  const a = String(beforeText ?? '').replace(/\r\n?/g, '\n').split('\n');
+  const b = String(afterText ?? '').replace(/\r\n?/g, '\n').split('\n');
+  const rows = [];
+  const maxLen = Math.max(a.length, b.length);
+  let changed = 0;
+  for (let i = 0; i < maxLen; i += 1) {
+    const left = a[i];
+    const right = b[i];
+    if (left === right) {
+      rows.push({ line: i + 1, kind: 'same', text: right ?? '' });
+    } else {
+      changed += 1;
+      if (left !== undefined) rows.push({ line: i + 1, kind: 'del', text: left });
+      if (right !== undefined) rows.push({ line: i + 1, kind: 'add', text: right });
+    }
+  }
+  return { changedLines: changed, rows };
+}

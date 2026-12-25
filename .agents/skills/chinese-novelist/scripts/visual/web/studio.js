@@ -1,0 +1,1156 @@
+import { escapeHtml as e, renderMarkdown } from './markdown.js';
+
+const LABELS = {
+  sev: { critical: '严重', high: '须改', medium: '建议', low: '提示' },
+  fs: { overdue: '逾期', dormant: '沉寂', due_now: '当章', resolved: '已收', open: '进行中' },
+  rev: { revise: '修稿', logic: '逻辑', foreshadow: '伏笔', note: '备注' },
+  task: {
+    write_chapter: '写新章节',
+    revise_chapter: '按批注修稿',
+    plan: '规划大纲与蓝图',
+    wiki_lint: '设定集一致性体检',
+    summarize: '整理卷或弧摘要',
+    custom: '自定义指令',
+  },
+  wikiGroup: {
+    root: '总览与日志',
+    characters: '角色',
+    factions: '势力',
+    locations: '地点',
+    items: '道具',
+    rules: '规则',
+  },
+};
+
+const TASK_OPTIONS = Object.entries(LABELS.task).map(([value, label]) => ({ value, label }));
+const REVIEW_TYPES = Object.entries(LABELS.rev).map(([value, label]) => ({ value, label }));
+
+const state = {
+  sessionToken: '',
+  styles: [],
+  projectId: null,
+  chapterNumber: null,
+  projectStatus: null,
+  activePage: null, // null | 'ledger' | 'collab'
+  collabTab: 'dialogues', // 'dialogues' | 'inbox'
+  ledgerTab: 'foreshadow', // 'foreshadow' | 'rules' | 'wiki'
+  drawerOpen: false,
+  drawerTab: 'prose', // 'prose' | 'diff' | 'reviews'
+  mobilePreview: false,
+  selectedInboxType: 'write_chapter',
+  selectedReviewType: 'revise',
+  selectedStyleId: 'fanqie-fast-payoff',
+  activeThreadId: null,
+  newThreadOpen: false,
+  proseReport: null,
+  diffData: null,
+  reviews: [],
+  dialogues: { threads: [], unreadCount: 0, openThreads: 0 },
+  inboxTasks: [],
+  foreshadow: null,
+  hardRules: null,
+  wikiFiles: [],
+  wikiPage: null,
+};
+
+function parseRoute() {
+  const hash = location.hash || '';
+  const m = hash.match(/^#\/projects\/([a-f\d]{20})(?:\/([^/]+)(?:\/([^/?]+))?)?/);
+  if (!m) return { projectId: null, view: '', docId: '' };
+  return {
+    projectId: m[1],
+    view: decodeURIComponent(m[2] || 'progress'),
+    docId: decodeURIComponent(m[3] || ''),
+  };
+}
+
+function toast(msg) {
+  let el = document.getElementById('studio-toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'studio-toast';
+    el.className = 'studio-toast';
+    el.setAttribute('role', 'status');
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => { el.hidden = true; }, 2200);
+}
+
+function statTile(label, value, sub = '', tone = '') {
+  return `<div class="stat-tile${tone ? ` tone-${tone}` : ''}"><span class="stat-label">${e(label)}</span><strong class="stat-value">${e(value)}</strong>${sub ? `<span class="stat-sub">${e(sub)}</span>` : ''}</div>`;
+}
+
+/* 自定义墨格下拉组件：彻底替代浏览器原生 <select> 系统弹窗 */
+function customSelect(id, name, options, currentValue) {
+  const active = options.find((o) => o.value === currentValue) || options[0];
+  return `
+    <div class="studio-select" data-studio-select="${e(id)}">
+      <input type="hidden" name="${e(name)}" value="${e(active.value)}">
+      <button type="button" class="studio-select-trigger" data-studio-act="toggle-select" aria-haspopup="listbox" aria-expanded="false">
+        <span data-select-label>${e(active.label)}</span>
+        <svg class="studio-select-chevron" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.25L6 7.75l3.5-3.5"/></svg>
+      </button>
+      <div class="studio-select-menu" role="listbox">
+        ${options.map((o) => `<button type="button" class="studio-select-opt" role="option" data-studio-act="pick-select" data-value="${e(o.value)}" data-label="${e(o.label)}" aria-selected="${o.value === active.value}"><span>${e(o.label)}</span>${o.hint ? `<small>${e(o.hint)}</small>` : ''}</button>`).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function closeAllSelects() {
+  document.querySelectorAll('.studio-select.is-open').forEach((el) => {
+    el.classList.remove('is-open');
+    el.querySelector('.studio-select-trigger')?.setAttribute('aria-expanded', 'false');
+  });
+}
+
+function renderWikiMarkdown(markdown) {
+  const cleanText = String(markdown || '').replace(/^---\n[\s\S]*?\n---\n/, '');
+  let html = '';
+  try {
+    html = renderMarkdown(cleanText, { projectId: state.projectId });
+  } catch {
+    html = `<pre class="studio-wiki-pre">${e(cleanText)}</pre>`;
+  }
+  // 将 [[实体名]] 安全转为站内设定集链接按钮
+  return html.replace(/\[\[([^\]<>]+)\]\]/g, (_, rawName) => {
+    const name = rawName.trim();
+    const target = state.wikiFiles.find((f) => f.name === name);
+    if (!target) return `<span class="studio-tag">${e(name)}</span>`;
+    return `<button type="button" class="studio-wikilink" data-studio-act="wiki-open" data-path="${e(target.path)}">${e(name)}</button>`;
+  });
+}
+
+async function apiJson(url, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (options.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+  if (options.method && options.method !== 'GET' && state.sessionToken) {
+    headers['X-Workbench-Token'] = state.sessionToken;
+  }
+  const res = await fetch(url, { ...options, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `请求失败（${res.status}）`);
+  return data;
+}
+
+async function ensureMeta() {
+  if (!state.sessionToken) {
+    try {
+      const meta = await apiJson('/api/projects');
+      state.sessionToken = meta.sessionToken || '';
+    } catch { /* ignore */ }
+  }
+  if (!state.styles.length) {
+    try {
+      const s = await apiJson('/api/studio/meta');
+      state.styles = s.styles || [];
+      if (state.styles.length && !state.styles.some((x) => x.id === state.selectedStyleId)) {
+        state.selectedStyleId = state.styles[0].id;
+      }
+    } catch { /* ignore */ }
+  }
+}
+
+async function resolveCurrentContext() {
+  const route = parseRoute();
+  state.projectId = route.projectId;
+  state.chapterNumber = null;
+  await ensureMeta();
+  if (!route.projectId) {
+    state.projectStatus = null;
+    state.activePage = null;
+    return route;
+  }
+  try {
+    state.projectStatus = await apiJson(`/api/studio/projects/${route.projectId}/status`);
+    if (route.view === 'read' && route.docId) {
+      const project = await apiJson(`/api/projects/${route.projectId}`);
+      const ch = (project.chapters || []).find((c) => c.id === route.docId);
+      if (ch && Number.isFinite(Number(ch.number))) state.chapterNumber = Number(ch.number);
+    }
+  } catch {
+    state.projectStatus = null;
+  }
+  return route;
+}
+
+function mountSidebarNewButton() {
+  if (document.getElementById('studio-side-new')) return;
+  const wsBtn = document.getElementById('workspace-label');
+  if (!wsBtn || !wsBtn.parentNode) return;
+  const btn = document.createElement('button');
+  btn.id = 'studio-side-new';
+  btn.type = 'button';
+  btn.className = 'studio-side-new';
+  btn.title = '新建作品';
+  btn.dataset.studioAct = 'new-book';
+  btn.innerHTML = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg><span class="studio-label">新建作品</span>';
+  wsBtn.insertAdjacentElement('afterend', btn);
+}
+
+function mountNavTabs() {
+  const nav = document.getElementById('navigation');
+  if (!nav || nav.hidden || !state.projectId) return;
+  const pending = Number(state.projectStatus?.pendingTasks || 0);
+  const unread = Number(state.projectStatus?.unreadDialogues || 0);
+  const totalCollab = pending + unread;
+  const fsWarn = Number(state.projectStatus?.foreshadowSummary?.overdue || 0)
+    + Number(state.projectStatus?.foreshadowSummary?.dormant || 0);
+  const sig = `${state.projectId}:${state.activePage || ''}:${totalCollab}:${fsWarn}`;
+  if (nav.dataset.studioSig === sig && nav.querySelectorAll('.studio-nav-tab').length === 2) {
+    if (state.activePage) {
+      nav.querySelectorAll('a.view-tab[aria-current="page"]').forEach((a) => a.removeAttribute('aria-current'));
+    }
+    return;
+  }
+  nav.dataset.studioSig = sig;
+  nav.querySelectorAll('.studio-nav-tab').forEach((el) => el.remove());
+
+  const ledgerBtn = document.createElement('button');
+  ledgerBtn.type = 'button';
+  ledgerBtn.className = 'view-tab studio-nav-tab';
+  ledgerBtn.dataset.studioAct = 'open-page';
+  ledgerBtn.dataset.page = 'ledger';
+  ledgerBtn.innerHTML = `账本${fsWarn ? `<span class="studio-dot" title="有 ${fsWarn} 条逾期或沉寂伏笔"></span>` : ''}`;
+  if (state.activePage === 'ledger') ledgerBtn.setAttribute('aria-current', 'page');
+
+  const collabBtn = document.createElement('button');
+  collabBtn.type = 'button';
+  collabBtn.className = 'view-tab studio-nav-tab';
+  collabBtn.dataset.studioAct = 'open-page';
+  collabBtn.dataset.page = 'collab';
+  collabBtn.innerHTML = `协作${totalCollab ? `<span class="studio-nav-count">${totalCollab}</span>` : ''}`;
+  if (state.activePage === 'collab') collabBtn.setAttribute('aria-current', 'page');
+
+  if (state.activePage) {
+    nav.querySelectorAll('a.view-tab[aria-current="page"]').forEach((a) => a.removeAttribute('aria-current'));
+  }
+  nav.append(ledgerBtn, collabBtn);
+}
+
+function mountReaderActions() {
+  const bar = document.querySelector('.reader-bar');
+  if (!bar || !state.projectId || !state.chapterNumber) return;
+  const settingsBtn = document.getElementById('settings-toggle');
+  if (!settingsBtn) return;
+
+  let group = bar.querySelector('.studio-reader-actions');
+  if (!group) {
+    group = document.createElement('span');
+    group.className = 'studio-reader-actions';
+    bar.insertBefore(group, settingsBtn);
+  }
+  const chMeta = state.projectStatus?.chapterMeta?.[state.chapterNumber];
+  const locked = Boolean(chMeta?.locked);
+  const openRev = Number(chMeta?.openReviews || 0);
+  const nextHtml = [
+    `<button type="button" class="ghost-btn" data-studio-act="mobile" aria-pressed="${state.mobilePreview}">竖屏</button>`,
+    `<button type="button" class="ghost-btn${locked ? ' is-locked' : ''}" data-studio-act="lock">${locked ? '已锁定' : '锁定'}</button>`,
+    `<button type="button" class="ghost-btn" data-studio-act="toggle-drawer" aria-pressed="${state.drawerOpen}">检查${openRev ? ` · ${openRev}` : ''}</button>`,
+    '<button type="button" class="ghost-btn" data-studio-act="export">导出</button>',
+  ].join('');
+  if (group.innerHTML !== nextHtml) group.innerHTML = nextHtml;
+}
+
+function markLongParagraphs() {
+  const root = document.getElementById('content');
+  if (!root) return;
+  root.querySelectorAll('p').forEach((p) => {
+    const len = (p.textContent || '').trim().length;
+    p.classList.toggle('studio-long-para', state.mobilePreview && len > 110);
+  });
+}
+
+function jumpToExcerpt(excerpt) {
+  const needle = (excerpt || '').trim().slice(0, 14);
+  if (!needle) return;
+  const paragraphs = [...document.querySelectorAll('#content p')];
+  const hit = paragraphs.find((p) => (p.textContent || '').includes(needle));
+  if (!hit) return;
+  document.querySelectorAll('.studio-highlight-para').forEach((el) => el.classList.remove('studio-highlight-para'));
+  hit.classList.add('studio-highlight-para');
+  hit.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  setTimeout(() => hit.classList.remove('studio-highlight-para'), 2600);
+}
+
+/* 右侧安静细线校样栏 */
+function renderDrawer() {
+  let drawer = document.getElementById('studio-drawer');
+  if (!drawer) {
+    drawer = document.createElement('aside');
+    drawer.id = 'studio-drawer';
+    drawer.className = 'studio-drawer';
+    drawer.hidden = true;
+    document.body.appendChild(drawer);
+  }
+  let backdrop = document.getElementById('studio-backdrop');
+  if (!backdrop) {
+    backdrop = document.createElement('div');
+    backdrop.id = 'studio-backdrop';
+    backdrop.className = 'studio-backdrop';
+    backdrop.dataset.studioAct = 'close-drawer';
+    backdrop.hidden = true;
+    document.body.appendChild(backdrop);
+  }
+  const show = state.drawerOpen && state.projectId && state.chapterNumber && !state.activePage;
+  drawer.hidden = !show;
+  backdrop.hidden = !show;
+  document.documentElement.classList.toggle('studio-drawer-open', show);
+  if (!show) return;
+
+  const tabs = [['prose', '质检'], ['diff', '改动'], ['reviews', '批注']];
+  drawer.innerHTML = `
+    <div class="studio-drawer-head">
+      <span class="studio-drawer-title">第 ${state.chapterNumber} 章 · 校样检查</span>
+      <button type="button" class="studio-text-btn" data-studio-act="close-drawer">收起</button>
+    </div>
+    <div class="studio-drawer-tabs" role="tablist">
+      ${tabs.map(([id, label]) => `<button type="button" role="tab" class="studio-drawer-tab" aria-selected="${state.drawerTab === id}" data-studio-act="drawer-tab" data-tab="${id}">${label}</button>`).join('')}
+    </div>
+    <div class="studio-drawer-body">${renderDrawerBody()}</div>
+  `;
+}
+
+function renderDrawerBody() {
+  if (state.drawerTab === 'prose') {
+    const r = state.proseReport;
+    if (!r) return '<p class="studio-empty">正在检测…</p>';
+    const tiles = `<div class="studio-tile-grid cols-3">${statTile('字数', r.wordCount)}${statTile('须改', r.summary.critical + r.summary.high, '', r.summary.critical + r.summary.high ? 'fail' : 'ok')}${statTile('建议 / 提示', `${r.summary.medium} / ${r.summary.low}`, '', r.summary.medium ? 'warn' : '')}</div>`;
+    if (!r.issues.length) return `${tiles}<p class="studio-empty">未命中去 AI 味、长段或别名冲突。</p>`;
+    return `${tiles}<div class="studio-cards">${r.issues.map((item) => `
+      <div class="studio-card is-clickable" data-studio-jump="${e(item.excerpt)}">
+        <div class="studio-card-top">
+          <span class="studio-card-left"><span class="studio-chip ${e(item.severity)}">${e(LABELS.sev[item.severity] || item.severity)}</span><span class="studio-card-meta">第 ${item.line} 行</span></span>
+          <span class="studio-card-meta">${e(item.ruleName)}</span>
+        </div>
+        <div class="studio-card-body">${e(item.excerpt)}</div>
+        <div class="studio-card-note">命中「${e(item.match)}」 · ${e(item.suggestion || '')}</div>
+      </div>`).join('')}</div>`;
+  }
+
+  if (state.drawerTab === 'diff') {
+    const d = state.diffData;
+    if (!d) return '<p class="studio-empty">正在对比上一版…</p>';
+    if (!d.hasSnapshot) return '<div class="studio-card"><div class="studio-card-body">暂无上一版快照</div><div class="studio-card-note">经由 write_guard.mjs 改写正文后，此处自动保存并展示行级增删对照。</div></div>';
+    const changed = (d.rows || []).filter((r) => r.kind !== 'same');
+    if (!changed.length) return '<p class="studio-empty">与上一版快照完全一致。</p>';
+    return `<div class="studio-tile-grid cols-2">${statTile('变更行数', d.changedLines, '', 'warn')}${statTile('状态', '待审阅')}</div><div class="studio-diff-box">${changed.map((r) => `<div class="studio-diff-line ${e(r.kind)}">${r.kind === 'add' ? '+ ' : '− '}L${r.line}  ${e(r.text)}</div>`).join('')}</div>`;
+  }
+
+  const seg = `<div class="segmented small studio-seg-full" role="group" aria-label="批注类型">${REVIEW_TYPES.map((t) => `<button type="button" data-studio-act="pick-rev-type" data-value="${e(t.value)}" aria-pressed="${state.selectedReviewType === t.value}">${e(t.label)}</button>`).join('')}</div>`;
+  const form = `
+    <div class="studio-panel">
+      <form class="studio-form" id="studio-review-form">
+        <input type="hidden" name="type" value="${e(state.selectedReviewType)}">
+        ${seg}
+        <input name="excerpt" placeholder="引用原句片段（可选，点击可定位正文）">
+        <textarea name="note" required placeholder="写下修改意见，保存后交由 Agent 处理"></textarea>
+        <div class="studio-form-foot end"><button type="submit" class="studio-solid-btn">保存批注</button></div>
+      </form>
+    </div>
+  `;
+  const list = state.reviews.length
+    ? `<div class="studio-cards">${state.reviews.map((item) => `
+        <div class="studio-card${item.status === 'resolved' ? ' is-done' : ''}">
+          <div class="studio-card-top">
+            <span class="studio-chip ${item.status === 'resolved' ? 'resolved' : 'medium'}">${item.status === 'resolved' ? '已处理' : e(LABELS.rev[item.type] || item.type)}</span>
+            <span class="studio-card-meta">${e((item.createdAt || '').slice(0, 16).replace('T', ' '))}</span>
+          </div>
+          ${item.excerpt ? `<button type="button" class="studio-quote studio-text-btn" style="text-decoration:none" data-studio-jump="${e(item.excerpt)}">「${e(item.excerpt)}」</button>` : ''}
+          <div class="studio-card-body">${e(item.note)}</div>
+          <div class="studio-card-foot">
+            <span class="studio-actions-inline">
+              <button type="button" class="studio-text-btn" data-studio-act="resolve-review" data-id="${e(item.id)}" data-next="${item.status === 'resolved' ? 'open' : 'resolved'}">${item.status === 'resolved' ? '重新打开' : '标记已处理'}</button>
+              <button type="button" class="studio-text-btn danger" data-studio-act="delete-review" data-id="${e(item.id)}">删除</button>
+            </span>
+          </div>
+        </div>`).join('')}</div>`
+    : '<p class="studio-empty">本章暂无批注。</p>';
+  return form + list;
+}
+
+/* 主区扩展页：协作（留言对话 / 任务清单）& 账本与设定集 */
+function renderActivePage() {
+  if (!state.activePage || !state.projectId) return;
+  const content = document.getElementById('content');
+  const docTabs = document.getElementById('doc-tabs');
+  if (!content) return;
+  if (docTabs) docTabs.hidden = true;
+  content.classList.remove('reading');
+
+  if (state.activePage === 'collab') {
+    const bookRel = state.projectStatus?.relativePath || '';
+    const dlgCmd = `请按 AGENTS.md 读取 books/${bookRel}/dialogues.json 中未读的留言，与我分析讨论并把回复写回。`;
+    const inboxCmd = `请按 AGENTS.md 处理 books/${bookRel}/inbox.json 中的待办任务，并检查 reviews/ 下未解决的批注。`;
+    const subTabs = [
+      ['dialogues', '留言对话'],
+      ['inbox', '任务清单'],
+    ];
+
+    let bodyHtml = '';
+    if (state.collabTab === 'dialogues') {
+      const threads = state.dialogues?.threads || [];
+      if (!state.activeThreadId && threads.length) state.activeThreadId = threads[0].id;
+      const currentThread = threads.find((t) => t.id === state.activeThreadId) || null;
+      const tiles = `<div class="studio-tile-grid cols-3">${statTile('未读留言', state.dialogues?.unreadCount ?? 0, '', state.dialogues?.unreadCount ? 'fail' : 'ok')}${statTile('进行中话题', state.dialogues?.openThreads ?? 0)}${statTile('全部话题', threads.length)}</div>`;
+
+      const newForm = state.newThreadOpen ? `
+        <div class="studio-panel">
+          <p class="studio-panel-title">发起新讨论话题</p>
+          <form class="studio-form" id="studio-new-thread-form">
+            <div class="studio-form-row">
+              <input name="title" placeholder="话题标题（可选，默认取首句）">
+              <input name="chapterNumber" type="number" min="1" placeholder="关联章节号（可选）" value="${state.chapterNumber || ''}">
+            </div>
+            <input name="excerpt" placeholder="引用正文原句（可选，方便 Agent 定位）">
+            <textarea name="content" required placeholder="写下你的想法、疑问或优化方向，回到 Antigravity 说“看下前端留言”即可一起讨论"></textarea>
+            <div class="studio-form-foot end">
+              <button type="button" class="ghost-btn" data-studio-act="toggle-new-thread">取消</button>
+              <button type="submit" class="studio-solid-btn">保存留言</button>
+            </div>
+          </form>
+        </div>
+      ` : '';
+
+      const threadList = threads.length
+        ? `<div class="studio-dlg-list">${threads.map((th) => {
+            const hasUnread = (th.messages || []).some((m) => m.role === 'user' && m.status === 'unread');
+            return `
+              <button type="button" class="studio-thread-item" data-studio-act="pick-thread" data-id="${e(th.id)}" aria-current="${currentThread?.id === th.id}">
+                <div class="studio-thread-meta">
+                  <span class="studio-chip ${th.status === 'resolved' ? 'resolved' : (hasUnread ? 'unread' : 'open')}">${th.status === 'resolved' ? '已完结' : (hasUnread ? '未读' : '进行中')}</span>
+                  <span>${th.chapterNumber ? `第 ${th.chapterNumber} 章` : '全书'} · ${(th.messages || []).length} 条</span>
+                </div>
+                <span class="studio-thread-title">${e(th.title)}</span>
+                <div class="studio-thread-meta"><span>${e((th.updatedAt || th.createdAt || '').slice(5, 16).replace('T', ' '))}</span></div>
+              </button>`;
+          }).join('')}</div>`
+        : '<div class="studio-panel"><p class="studio-empty">还没有留言话题，点右上角「新建留言」开始。</p></div>';
+
+      const pane = currentThread ? `
+        <div class="studio-dlg-pane">
+          <div class="studio-dlg-head">
+            <div class="studio-card-top">
+              <h3>${e(currentThread.title)}</h3>
+              <span class="studio-chip ${currentThread.status === 'resolved' ? 'resolved' : 'open'}">${currentThread.status === 'resolved' ? '已完结' : '进行中'}</span>
+            </div>
+            ${currentThread.excerpt ? `<div class="studio-quote">「${e(currentThread.excerpt)}」</div>` : ''}
+            <div class="studio-actions-inline" style="margin-top:6px">
+              <button type="button" class="studio-text-btn" data-studio-act="thread-to-inbox" data-id="${e(currentThread.id)}">转为任务</button>
+              <button type="button" class="studio-text-btn" data-studio-act="resolve-thread" data-id="${e(currentThread.id)}">${currentThread.status === 'resolved' ? '重新打开' : '标为已完结'}</button>
+              <button type="button" class="studio-text-btn danger" data-studio-act="delete-thread" data-id="${e(currentThread.id)}">删除</button>
+            </div>
+          </div>
+          <div class="studio-msg-list">
+            ${(currentThread.messages || []).map((m) => `
+              <div class="studio-msg ${m.role === 'agent' ? 'agent' : 'user'}">
+                <div class="studio-msg-meta">
+                  <span>${e(m.author || (m.role === 'agent' ? 'Agent' : '作者'))}</span>
+                  ${m.role === 'user' && m.status === 'unread' ? '<span class="studio-chip unread">待阅</span>' : ''}
+                  ${m.role === 'user' && m.status === 'replied' ? '<span class="studio-chip replied">已阅</span>' : ''}
+                  <span>${e((m.createdAt || '').slice(5, 16).replace('T', ' '))}</span>
+                </div>
+                <div class="studio-msg-text">${e(m.content)}</div>
+              </div>`).join('')}
+          </div>
+          <form class="studio-form" id="studio-reply-form" style="padding-top:10px;border-top:1px solid var(--hairline)">
+            <input type="hidden" name="threadId" value="${e(currentThread.id)}">
+            <textarea name="content" required placeholder="继续补充你的想法或追问……"></textarea>
+            <div class="studio-form-foot end"><button type="submit" class="studio-solid-btn">发送留言</button></div>
+          </form>
+        </div>
+      ` : '<div class="studio-dlg-pane"><p class="studio-empty">选择左侧话题查看对话，或发起新留言。</p></div>';
+
+      bodyHtml = `${tiles}${newForm}<div class="studio-dlg-layout">${threadList}${pane}</div>`;
+    } else {
+      const pendingCount = state.inboxTasks.filter((t) => t.status !== 'done').length;
+      const doneCount = state.inboxTasks.length - pendingCount;
+      const tiles = `<div class="studio-tile-grid cols-3">${statTile('待处理', pendingCount, '', pendingCount ? 'warn' : 'ok')}${statTile('已完成', doneCount, '', doneCount ? 'ok' : '')}${statTile('全部任务', state.inboxTasks.length)}</div>`;
+      const list = state.inboxTasks.length
+        ? `<div class="studio-cards">${state.inboxTasks.map((t) => `
+            <div class="studio-card${t.status === 'done' ? ' is-done' : ''}">
+              <div class="studio-card-top">
+                <span class="studio-card-left">
+                  <button type="button" class="studio-check-box${t.status === 'done' ? ' is-checked' : ''}" data-studio-act="toggle-inbox" data-id="${e(t.id)}" aria-label="${t.status === 'done' ? '重开任务' : '标记完成'}"></button>
+                  <span class="studio-chip ${t.status === 'done' ? 'done' : 'pending'}">${t.status === 'done' ? '已完成' : '待处理'}</span>
+                  <span class="studio-card-meta">${e(LABELS.task[t.type] || t.type)}${t.chapterNumber ? ` · 第 ${t.chapterNumber} 章` : ''}</span>
+                </span>
+                <span class="studio-card-meta">${e((t.createdAt || '').slice(0, 16).replace('T', ' '))}</span>
+              </div>
+              <div class="studio-card-body">${e(t.prompt)}</div>
+              <div class="studio-card-foot">
+                <span class="studio-card-meta">${t.status === 'done' ? '已结项' : '等待 Agent 执行'}</span>
+                <span class="studio-actions-inline">
+                  <button type="button" class="studio-text-btn" data-studio-act="toggle-inbox" data-id="${e(t.id)}">${t.status === 'done' ? '重开' : '标完成'}</button>
+                  <button type="button" class="studio-text-btn danger" data-studio-act="delete-inbox" data-id="${e(t.id)}">删除</button>
+                </span>
+              </div>
+            </div>`).join('')}</div>`
+        : '<p class="studio-empty">任务清单为空。可从留言对话一键转换，或在此直接登记。</p>';
+      bodyHtml = `
+        ${tiles}
+        <div class="studio-panel">
+          <p class="studio-panel-title">新建任务</p>
+          <form class="studio-form" id="studio-inbox-form">
+            <div class="studio-form-row">
+              ${customSelect('inbox-type', 'type', TASK_OPTIONS, state.selectedInboxType)}
+              <input name="chapterNumber" type="number" min="1" placeholder="章节号（可选）">
+            </div>
+            <textarea name="prompt" required placeholder="描述需要 AI 完成的事项，例如：把第 2 章结尾改为强冲突悬念钩子"></textarea>
+            <div class="studio-form-foot end"><button type="submit" class="studio-solid-btn">加入任务</button></div>
+          </form>
+        </div>
+        ${list}
+      `;
+    }
+
+    content.innerHTML = `
+      <section class="studio-page">
+        <div class="studio-page-head">
+          <div>
+            <h2>协作</h2>
+            <p class="studio-page-desc">留言存入 <code>dialogues.json</code>，任务存入 <code>inbox.json</code>；本地与远端终端 AI 均可直接读写。</p>
+          </div>
+          <span class="studio-actions-inline">
+            ${state.collabTab === 'dialogues' ? '<button type="button" class="studio-solid-btn" data-studio-act="toggle-new-thread">新建留言</button>' : ''}
+            <button type="button" class="ghost-btn" data-studio-act="copy-cmd" data-cmd="${e(state.collabTab === 'dialogues' ? dlgCmd : inboxCmd)}">${state.collabTab === 'dialogues' ? '复制读留言指令' : '复制执行指令'}</button>
+          </span>
+        </div>
+        <div class="studio-subtabs" role="tablist">
+          ${subTabs.map(([id, label]) => `<button type="button" class="doc-tab studio-nav-tab" data-studio-act="collab-tab" data-tab="${id}"${state.collabTab === id ? ' aria-current="true"' : ''}>${label}</button>`).join('')}
+        </div>
+        ${bodyHtml}
+      </section>
+    `;
+    return;
+  }
+
+  // 账本与设定集
+  const subTabs = [['foreshadow', '伏笔'], ['rules', '规则'], ['wiki', '设定集']];
+  let bodyHtml = '';
+
+  if (state.ledgerTab === 'foreshadow') {
+    const fs = state.foreshadow;
+    const s = fs?.stats || {};
+    const currentCh = Number(fs?.currentChapter || 1);
+    const tiles = `<div class="studio-tile-grid">${statTile('进行中', s.open ?? 0)}${statTile('逾期', s.overdue ?? 0, '', s.overdue ? 'fail' : 'ok')}${statTile('沉寂', s.dormant ?? 0, '', s.dormant ? 'warn' : '')}${statTile('已收', s.resolved ?? 0, '', s.resolved ? 'ok' : '')}</div>`;
+    const form = `
+      <div class="studio-panel">
+        <p class="studio-panel-title">新增伏笔</p>
+        <form class="studio-form" id="studio-foreshadow-form">
+          <input name="title" required placeholder="伏笔名称，例如：旧终端凌晨重启的真正来源">
+          <div class="studio-form-row">
+            <input name="plantedChapter" type="number" min="1" placeholder="埋设章" value="1">
+            <input name="expectedResolveChapter" type="number" min="1" placeholder="预期回收章（可选）">
+          </div>
+          <input name="notes" placeholder="补充说明（可选）">
+          <div class="studio-form-foot end"><button type="submit" class="studio-solid-btn">添加伏笔</button></div>
+        </form>
+      </div>
+    `;
+    const alertMap = new Map((fs?.findings || []).map((f) => [f.id, f]));
+    const items = (fs?.items || []).length
+      ? `<div class="studio-cards">${fs.items.map((item) => {
+          const alert = alertMap.get(item.id);
+          const tag = item.status === 'resolved' ? 'resolved' : (alert ? alert.kind : 'open');
+          const planted = Number(item.plantedChapter || 1);
+          const expected = item.expectedResolveChapter ? Number(item.expectedResolveChapter) : null;
+          const pct = item.status === 'resolved'
+            ? 100
+            : expected && expected >= planted
+              ? Math.min(100, Math.max(8, Math.round(((currentCh - planted + 1) / Math.max(1, expected - planted + 1)) * 100)))
+              : 32;
+          return `
+            <div class="studio-card${item.status === 'resolved' ? ' is-done' : ''}">
+              <div class="studio-card-top">
+                <span class="studio-card-left">
+                  <span class="studio-chip ${e(tag)}">${e(LABELS.fs[tag] || tag)}</span>
+                  <strong class="studio-card-title" style="font-weight:400">${e(item.title)}</strong>
+                </span>
+                <span class="studio-card-meta">第 ${planted} 章 → ${expected ? `第 ${expected} 章` : '未定'}</span>
+              </div>
+              <div class="studio-span-track"><div class="studio-span-fill ${e(tag)}" style="width:${pct}%"></div></div>
+              <div class="studio-span-labels"><span>埋设：第 ${planted} 章</span><span>${item.status === 'resolved' ? '已回收' : (expected ? `目标：第 ${expected} 章` : '长期暗线')}</span></div>
+              ${item.notes ? `<div class="studio-card-note">${e(item.notes)}</div>` : ''}
+              ${alert ? `<div class="studio-card-note">${e(alert.message)}</div>` : ''}
+              <div class="studio-card-foot">
+                <span class="studio-card-meta">最近提及：第 ${item.lastMentionedChapter ?? planted} 章</span>
+                <span class="studio-actions-inline">
+                  <button type="button" class="studio-text-btn" data-studio-act="resolve-fs" data-id="${e(item.id)}">${item.status === 'resolved' ? '重开' : '标已回收'}</button>
+                  <button type="button" class="studio-text-btn danger" data-studio-act="delete-fs" data-id="${e(item.id)}">删除</button>
+                </span>
+              </div>
+            </div>`;
+        }).join('')}</div>`
+      : '<p class="studio-empty">伏笔账本为空。</p>';
+    bodyHtml = tiles + form + items;
+  } else if (state.ledgerTab === 'rules') {
+    const terms = state.hardRules?.canonicalTerms || [];
+    const aliasTotal = terms.reduce((sum, t) => sum + (t.forbiddenAliases || []).length, 0);
+    const tiles = `<div class="studio-tile-grid cols-2">${statTile('规范词条', terms.length)}${statTile('禁用别名总数', aliasTotal, '保存后即刻进入质检')}</div>`;
+    const form = `
+      <div class="studio-panel">
+        <p class="studio-panel-title">新增称谓一致性规则</p>
+        <form class="studio-form" id="studio-rules-form">
+          <div class="studio-form-row">
+            <input name="canonical" required placeholder="规范叫法（如：领带夹）">
+            <input name="forbiddenAliases" required placeholder="禁用别名，逗号分隔（如：袖扣,领扣）">
+          </div>
+          <div class="studio-form-foot end"><button type="submit" class="studio-solid-btn">保存规则</button></div>
+        </form>
+      </div>
+    `;
+    const list = terms.length
+      ? `<div class="studio-cards">${terms.map((t) => `
+          <div class="studio-card">
+            <div class="studio-term-row">
+              <div class="studio-term-pair">
+                ${(t.forbiddenAliases || []).map((a) => `<span class="studio-term-bad">${e(a)}</span>`).join('')}
+                <span class="studio-term-arrow">→</span>
+                <span class="studio-term-good">${e(t.canonical)}</span>
+              </div>
+              <button type="button" class="studio-text-btn danger" data-studio-act="delete-term" data-canonical="${e(t.canonical)}">删除</button>
+            </div>
+          </div>`).join('')}</div>`
+      : '<p class="studio-empty">尚未配置硬性称谓或禁用别名规则。</p>';
+    bodyHtml = tiles + form + list;
+  } else if (state.wikiPage) {
+    bodyHtml = `
+      <div class="studio-card-top" style="margin-bottom:12px">
+        <button type="button" class="ghost-btn" data-studio-act="wiki-back">← 返回设定集</button>
+        <span class="studio-card-meta">${e(state.wikiPage.path)}</span>
+      </div>
+      <div class="studio-wiki-doc"><div class="markdown">${renderWikiMarkdown(state.wikiPage.text)}</div></div>
+    `;
+  } else if (!state.wikiFiles.length) {
+    bodyHtml = '<p class="studio-empty">当前作品尚未建立 wiki 设定集目录。</p>';
+  } else {
+    const groups = new Map();
+    for (const f of state.wikiFiles) {
+      const parts = f.path.split('/');
+      const key = parts.length > 2 ? parts[1] : 'root';
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(f);
+    }
+    bodyHtml = [...groups.entries()].map(([key, files]) => `
+      <div class="studio-wiki-group">
+        <h3>${e(LABELS.wikiGroup[key] || key)}</h3>
+        <div class="studio-wiki-grid">
+          ${files.map((f) => `
+            <div class="studio-card is-clickable" data-studio-act="wiki-open" data-path="${e(f.path)}">
+              <div class="studio-card-top">
+                <span class="studio-card-title">${e(f.name)}</span>
+                <span class="studio-card-meta">${e(f.size)} B</span>
+              </div>
+              <div class="studio-card-note">${e(f.path)}</div>
+            </div>`).join('')}
+        </div>
+      </div>`).join('');
+  }
+
+  content.innerHTML = `
+    <section class="studio-page">
+      <div class="studio-page-head">
+        <div>
+          <h2>账本与设定集</h2>
+          <p class="studio-page-desc">结构化管理伏笔、硬性称谓规则与编译式设定集，保障长篇连载一致性。</p>
+        </div>
+      </div>
+      <div class="studio-subtabs" role="tablist">
+        ${subTabs.map(([id, label]) => `<button type="button" class="doc-tab studio-nav-tab" data-studio-act="ledger-tab" data-tab="${id}"${state.ledgerTab === id ? ' aria-current="true"' : ''}>${label}</button>`).join('')}
+      </div>
+      ${bodyHtml}
+    </section>
+  `;
+}
+
+function openNewBookModal() {
+  let dlg = document.getElementById('studio-new-book-dialog');
+  if (!dlg) {
+    dlg = document.createElement('dialog');
+    dlg.id = 'studio-new-book-dialog';
+    dlg.className = 'studio-modal';
+    document.body.appendChild(dlg);
+  }
+  const styles = state.styles.length
+    ? state.styles
+    : [{ id: 'fanqie-fast-payoff', name: '番茄快节奏爽文', recommendedWordsPerChapter: 2000, pacing: '开篇即冲突，每章留钩子。' }];
+  if (!styles.some((s) => s.id === state.selectedStyleId)) state.selectedStyleId = styles[0].id;
+
+  dlg.innerHTML = `
+    <h2>新建小说作品</h2>
+    <p class="studio-modal-desc">创建纯文本目录骨架与全套账本，支持任意编程 Agent 直接协作写作与校样。</p>
+    <form class="studio-form" id="studio-new-book-form">
+      <div class="studio-form-row">
+        <label>书名<input name="title" required placeholder="例如：旧城拾遗记"></label>
+        <label>题材<input name="genre" value="都市脑洞"></label>
+      </div>
+      <label>文风流派
+        <input type="hidden" name="styleId" value="${e(state.selectedStyleId)}">
+        <div class="studio-style-grid">
+          ${styles.map((s) => `<button type="button" class="studio-style-card" data-studio-act="pick-style" data-style-id="${e(s.id)}" data-words="${e(s.recommendedWordsPerChapter || 2000)}" aria-pressed="${s.id === state.selectedStyleId}"><strong>${e(s.name)}</strong><small>建议 ${e(s.recommendedWordsPerChapter || 2000)} 字 · ${e(s.pacing || '')}</small></button>`).join('')}
+        </div>
+      </label>
+      <div class="studio-form-row">
+        <label>目标章数<input name="targetChapters" type="number" min="1" max="3000" value="100"></label>
+        <label>每章字数<input name="minWordsPerChapter" type="number" min="300" max="20000" value="${e(styles.find((s) => s.id === state.selectedStyleId)?.recommendedWordsPerChapter || 2000)}"></label>
+      </div>
+      <label>故事前提与核心卖点<textarea name="premise" placeholder="主角遇到什么处境，获得什么优势，主线冲突是什么"></textarea></label>
+      <label style="flex-direction:row;align-items:center;gap:8px;color:var(--ink)"><input name="includeSample" type="checkbox" style="width:auto"> 同时生成 2 章演示内容（用于体验校样检查）</label>
+      <div class="studio-modal-error" id="studio-new-book-err"></div>
+      <div class="studio-form-foot end">
+        <button type="button" class="ghost-btn" data-studio-act="close-modal">取消</button>
+        <button type="submit" class="studio-solid-btn">创建作品</button>
+      </div>
+    </form>
+  `;
+  dlg.showModal();
+}
+
+async function loadDrawerData() {
+  if (!state.projectId || !state.chapterNumber) return;
+  try {
+    if (state.drawerTab === 'prose') {
+      state.proseReport = await apiJson(`/api/studio/projects/${state.projectId}/chapters/${state.chapterNumber}/prose-check`);
+    } else if (state.drawerTab === 'diff') {
+      state.diffData = await apiJson(`/api/studio/projects/${state.projectId}/chapters/${state.chapterNumber}/diff`);
+    } else {
+      state.reviews = (await apiJson(`/api/studio/projects/${state.projectId}/chapters/${state.chapterNumber}/reviews`)).items || [];
+    }
+  } catch (err) {
+    toast(err.message);
+  }
+  renderDrawer();
+}
+
+async function loadPageData() {
+  if (!state.projectId || !state.activePage) return;
+  try {
+    if (state.activePage === 'collab') {
+      if (state.collabTab === 'dialogues') {
+        state.dialogues = await apiJson(`/api/studio/projects/${state.projectId}/dialogues`);
+      } else {
+        state.inboxTasks = (await apiJson(`/api/studio/projects/${state.projectId}/inbox`)).tasks || [];
+      }
+    } else if (state.ledgerTab === 'foreshadow') {
+      state.foreshadow = await apiJson(`/api/studio/projects/${state.projectId}/foreshadow`);
+    } else if (state.ledgerTab === 'rules') {
+      state.hardRules = await apiJson(`/api/studio/projects/${state.projectId}/hard-rules`);
+    } else if (state.ledgerTab === 'wiki') {
+      state.wikiFiles = (await apiJson(`/api/studio/projects/${state.projectId}/wiki`)).files || [];
+    }
+  } catch (err) {
+    toast(err.message);
+  }
+  renderActivePage();
+}
+
+async function syncAll() {
+  mountSidebarNewButton();
+  await resolveCurrentContext();
+  mountNavTabs();
+  mountReaderActions();
+  markLongParagraphs();
+  renderDrawer();
+  if (state.activePage) await loadPageData();
+}
+
+function bindEvents() {
+  let patchTimer = null;
+  const scheduleMount = () => {
+    clearTimeout(patchTimer);
+    patchTimer = setTimeout(() => {
+      mountSidebarNewButton();
+      mountNavTabs();
+      mountReaderActions();
+      markLongParagraphs();
+    }, 60);
+  };
+  const navEl = document.getElementById('navigation');
+  const contentEl = document.getElementById('content');
+  if (navEl) new MutationObserver(scheduleMount).observe(navEl, { childList: true });
+  if (contentEl) new MutationObserver(scheduleMount).observe(contentEl, { childList: true });
+
+  window.addEventListener('hashchange', () => {
+    state.activePage = null;
+    state.wikiPage = null;
+    state.proseReport = null;
+    state.diffData = null;
+    syncAll();
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeAllSelects();
+  });
+
+  document.addEventListener('click', async (event) => {
+    if (!event.target.closest('.studio-select')) closeAllSelects();
+
+    const nativeNav = event.target.closest('a.view-tab');
+    if (nativeNav && state.activePage) {
+      state.activePage = null;
+      renderDrawer();
+    }
+
+    const jumpEl = event.target.closest('[data-studio-jump]');
+    if (jumpEl) { jumpToExcerpt(jumpEl.dataset.studioJump); return; }
+
+    const actEl = event.target.closest('[data-studio-act]');
+    if (!actEl) return;
+    const act = actEl.dataset.studioAct;
+
+    try {
+      if (act === 'toggle-select') {
+        const box = actEl.closest('.studio-select');
+        const wasOpen = box.classList.contains('is-open');
+        closeAllSelects();
+        if (!wasOpen) {
+          box.classList.add('is-open');
+          actEl.setAttribute('aria-expanded', 'true');
+        }
+        return;
+      }
+      if (act === 'pick-select') {
+        const box = actEl.closest('.studio-select');
+        const val = actEl.dataset.value;
+        const label = actEl.dataset.label;
+        box.querySelector('input[type="hidden"]').value = val;
+        box.querySelector('[data-select-label]').textContent = label;
+        box.querySelectorAll('.studio-select-opt').forEach((o) => o.setAttribute('aria-selected', String(o === actEl)));
+        if (box.dataset.studioSelect === 'inbox-type') state.selectedInboxType = val;
+        closeAllSelects();
+        return;
+      }
+      if (act === 'pick-rev-type') {
+        state.selectedReviewType = actEl.dataset.value;
+        const form = document.getElementById('studio-review-form');
+        if (form) form.querySelector('input[name="type"]').value = state.selectedReviewType;
+        actEl.closest('.segmented')?.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === actEl)));
+        return;
+      }
+      if (act === 'pick-style') {
+        state.selectedStyleId = actEl.dataset.styleId;
+        const form = document.getElementById('studio-new-book-form');
+        if (form) {
+          form.querySelector('input[name="styleId"]').value = state.selectedStyleId;
+          form.querySelector('input[name="minWordsPerChapter"]').value = actEl.dataset.words || '2000';
+        }
+        actEl.closest('.studio-style-grid')?.querySelectorAll('.studio-style-card').forEach((c) => c.setAttribute('aria-pressed', String(c === actEl)));
+        return;
+      }
+      if (act === 'new-book') { await ensureMeta(); openNewBookModal(); return; }
+      if (act === 'close-modal') { document.getElementById('studio-new-book-dialog')?.close(); return; }
+      if (act === 'open-page' && state.projectId) {
+        state.activePage = actEl.dataset.page;
+        state.drawerOpen = false;
+        state.wikiPage = null;
+        renderDrawer();
+        mountNavTabs();
+        await loadPageData();
+        return;
+      }
+      if (act === 'collab-tab') {
+        state.collabTab = actEl.dataset.tab;
+        await loadPageData();
+        return;
+      }
+      if (act === 'toggle-new-thread') {
+        state.newThreadOpen = !state.newThreadOpen;
+        renderActivePage();
+        return;
+      }
+      if (act === 'pick-thread') {
+        state.activeThreadId = actEl.dataset.id;
+        renderActivePage();
+        return;
+      }
+      if (act === 'resolve-thread' && state.projectId) {
+        state.dialogues = await apiJson(`/api/studio/projects/${state.projectId}/dialogues`, {
+          method: 'POST',
+          body: JSON.stringify({ action: 'resolve-thread', threadId: actEl.dataset.id }),
+        });
+        toast('已更新话题状态');
+        await syncAll();
+        return;
+      }
+      if (act === 'delete-thread' && state.projectId) {
+        state.dialogues = await apiJson(`/api/studio/projects/${state.projectId}/dialogues`, {
+          method: 'POST',
+          body: JSON.stringify({ action: 'delete-thread', threadId: actEl.dataset.id }),
+        });
+        if (state.activeThreadId === actEl.dataset.id) state.activeThreadId = null;
+        toast('话题已删除');
+        await syncAll();
+        return;
+      }
+      if (act === 'thread-to-inbox' && state.projectId) {
+        await apiJson(`/api/studio/projects/${state.projectId}/dialogues`, {
+          method: 'POST',
+          body: JSON.stringify({ action: 'to-inbox', threadId: actEl.dataset.id }),
+        });
+        toast('已转入任务清单');
+        await syncAll();
+        return;
+      }
+      if (act === 'ledger-tab') {
+        state.ledgerTab = actEl.dataset.tab;
+        state.wikiPage = null;
+        await loadPageData();
+        return;
+      }
+      if (act === 'toggle-drawer') {
+        state.drawerOpen = !state.drawerOpen;
+        mountReaderActions();
+        renderDrawer();
+        if (state.drawerOpen) await loadDrawerData();
+        return;
+      }
+      if (act === 'close-drawer') {
+        state.drawerOpen = false;
+        mountReaderActions();
+        renderDrawer();
+        return;
+      }
+      if (act === 'drawer-tab') {
+        state.drawerTab = actEl.dataset.tab;
+        renderDrawer();
+        await loadDrawerData();
+        return;
+      }
+      if (act === 'mobile') {
+        state.mobilePreview = !state.mobilePreview;
+        document.documentElement.classList.toggle('studio-mobile-preview', state.mobilePreview);
+        mountReaderActions();
+        markLongParagraphs();
+        return;
+      }
+      if (act === 'lock' && state.projectId && state.chapterNumber) {
+        const curLocked = Boolean(state.projectStatus?.chapterMeta?.[state.chapterNumber]?.locked);
+        await apiJson(`/api/studio/projects/${state.projectId}/chapters/${state.chapterNumber}/lock`, {
+          method: 'POST',
+          body: JSON.stringify({ locked: !curLocked }),
+        });
+        toast(!curLocked ? '已锁定本章，禁止 Agent 覆盖' : '已解除本章锁定');
+        await syncAll();
+        return;
+      }
+      if (act === 'export' && state.projectId) {
+        window.open(`/api/studio/projects/${state.projectId}/export/fanqie${state.chapterNumber ? `?chapter=${state.chapterNumber}` : ''}`, '_blank');
+        return;
+      }
+      if (act === 'copy-cmd') {
+        await navigator.clipboard.writeText(actEl.dataset.cmd || '');
+        toast('已复制执行指令');
+        return;
+      }
+      if (act === 'resolve-review' && state.projectId && state.chapterNumber) {
+        state.reviews = (await apiJson(`/api/studio/projects/${state.projectId}/chapters/${state.chapterNumber}/reviews`, {
+          method: 'POST',
+          body: JSON.stringify({ action: 'resolve', id: actEl.dataset.id, resolved: actEl.dataset.next === 'resolved' }),
+        })).items || [];
+        await syncAll();
+        await loadDrawerData();
+        return;
+      }
+      if (act === 'delete-review' && state.projectId && state.chapterNumber) {
+        state.reviews = (await apiJson(`/api/studio/projects/${state.projectId}/chapters/${state.chapterNumber}/reviews`, {
+          method: 'POST',
+          body: JSON.stringify({ action: 'delete', id: actEl.dataset.id }),
+        })).items || [];
+        await syncAll();
+        await loadDrawerData();
+        return;
+      }
+      if (act === 'toggle-inbox' && state.projectId) {
+        state.inboxTasks = (await apiJson(`/api/studio/projects/${state.projectId}/inbox`, {
+          method: 'POST',
+          body: JSON.stringify({ action: 'toggle', id: actEl.dataset.id }),
+        })).tasks || [];
+        await syncAll();
+        return;
+      }
+      if (act === 'delete-inbox' && state.projectId) {
+        state.inboxTasks = (await apiJson(`/api/studio/projects/${state.projectId}/inbox`, {
+          method: 'POST',
+          body: JSON.stringify({ action: 'delete', id: actEl.dataset.id }),
+        })).tasks || [];
+        await syncAll();
+        return;
+      }
+      if (act === 'resolve-fs' && state.projectId) {
+        await apiJson(`/api/studio/projects/${state.projectId}/foreshadow`, {
+          method: 'POST',
+          body: JSON.stringify({ action: 'resolve', id: actEl.dataset.id }),
+        });
+        await syncAll();
+        return;
+      }
+      if (act === 'delete-fs' && state.projectId) {
+        await apiJson(`/api/studio/projects/${state.projectId}/foreshadow`, {
+          method: 'POST',
+          body: JSON.stringify({ action: 'delete', id: actEl.dataset.id }),
+        });
+        await syncAll();
+        return;
+      }
+      if (act === 'delete-term' && state.projectId) {
+        state.hardRules = await apiJson(`/api/studio/projects/${state.projectId}/hard-rules`, {
+          method: 'POST',
+          body: JSON.stringify({ action: 'delete-term', canonical: actEl.dataset.canonical }),
+        });
+        renderActivePage();
+        return;
+      }
+      if (act === 'wiki-open' && state.projectId) {
+        state.wikiPage = await apiJson(`/api/studio/projects/${state.projectId}/wiki?path=${encodeURIComponent(actEl.dataset.path)}`);
+        renderActivePage();
+        return;
+      }
+      if (act === 'wiki-back') { state.wikiPage = null; renderActivePage(); }
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+
+  document.addEventListener('submit', async (event) => {
+    const id = event.target.id;
+    if (!['studio-new-book-form', 'studio-review-form', 'studio-inbox-form', 'studio-new-thread-form', 'studio-reply-form', 'studio-foreshadow-form', 'studio-rules-form'].includes(id)) return;
+    event.preventDefault();
+    const fd = new FormData(event.target);
+
+    try {
+      if (id === 'studio-new-thread-form' && state.projectId) {
+        const res = await apiJson(`/api/studio/projects/${state.projectId}/dialogues`, {
+          method: 'POST',
+          body: JSON.stringify({
+            action: 'new-thread',
+            title: String(fd.get('title') || ''),
+            chapterNumber: fd.get('chapterNumber') ? Number(fd.get('chapterNumber')) : null,
+            excerpt: String(fd.get('excerpt') || ''),
+            content: String(fd.get('content') || ''),
+          }),
+        });
+        state.dialogues = res;
+        state.activeThreadId = res.activeThreadId || state.activeThreadId;
+        state.newThreadOpen = false;
+        toast('留言已保存至 dialogues.json');
+        await syncAll();
+        return;
+      }
+      if (id === 'studio-reply-form' && state.projectId) {
+        const res = await apiJson(`/api/studio/projects/${state.projectId}/dialogues`, {
+          method: 'POST',
+          body: JSON.stringify({
+            action: 'reply',
+            threadId: String(fd.get('threadId') || ''),
+            content: String(fd.get('content') || ''),
+          }),
+        });
+        state.dialogues = res;
+        state.activeThreadId = res.activeThreadId || state.activeThreadId;
+        event.target.reset();
+        toast('留言已发送');
+        await syncAll();
+        return;
+      }
+      if (id === 'studio-new-book-form') {
+        const errBox = document.getElementById('studio-new-book-err');
+        try {
+          await apiJson('/api/studio/books', {
+            method: 'POST',
+            body: JSON.stringify({
+              title: String(fd.get('title') || ''),
+              genre: String(fd.get('genre') || ''),
+              styleId: String(fd.get('styleId') || ''),
+              targetChapters: Number(fd.get('targetChapters') || 100),
+              minWordsPerChapter: Number(fd.get('minWordsPerChapter') || 2000),
+              premise: String(fd.get('premise') || ''),
+              includeSample: Boolean(fd.get('includeSample')),
+            }),
+          });
+          document.getElementById('studio-new-book-dialog')?.close();
+          toast('作品已创建');
+          setTimeout(() => location.reload(), 250);
+        } catch (err) {
+          if (errBox) errBox.textContent = err.message;
+        }
+        return;
+      }
+      if (id === 'studio-review-form' && state.projectId && state.chapterNumber) {
+        state.reviews = (await apiJson(`/api/studio/projects/${state.projectId}/chapters/${state.chapterNumber}/reviews`, {
+          method: 'POST',
+          body: JSON.stringify({
+            type: String(fd.get('type') || 'revise'),
+            excerpt: String(fd.get('excerpt') || ''),
+            note: String(fd.get('note') || ''),
+          }),
+        })).items || [];
+        event.target.reset();
+        toast('批注已保存');
+        await syncAll();
+        renderDrawer();
+        return;
+      }
+      if (id === 'studio-inbox-form' && state.projectId) {
+        state.inboxTasks = (await apiJson(`/api/studio/projects/${state.projectId}/inbox`, {
+          method: 'POST',
+          body: JSON.stringify({
+            type: String(fd.get('type') || 'custom'),
+            chapterNumber: fd.get('chapterNumber') ? Number(fd.get('chapterNumber')) : null,
+            prompt: String(fd.get('prompt') || ''),
+          }),
+        })).tasks || [];
+        event.target.reset();
+        toast('已加入待办');
+        await syncAll();
+        return;
+      }
+      if (id === 'studio-foreshadow-form' && state.projectId) {
+        await apiJson(`/api/studio/projects/${state.projectId}/foreshadow`, {
+          method: 'POST',
+          body: JSON.stringify({
+            title: String(fd.get('title') || ''),
+            plantedChapter: Number(fd.get('plantedChapter') || 1),
+            expectedResolveChapter: fd.get('expectedResolveChapter') ? Number(fd.get('expectedResolveChapter')) : null,
+            notes: String(fd.get('notes') || ''),
+          }),
+        });
+        event.target.reset();
+        toast('伏笔已添加');
+        await syncAll();
+        return;
+      }
+      if (id === 'studio-rules-form' && state.projectId) {
+        state.hardRules = await apiJson(`/api/studio/projects/${state.projectId}/hard-rules`, {
+          method: 'POST',
+          body: JSON.stringify({
+            canonical: String(fd.get('canonical') || ''),
+            forbiddenAliases: String(fd.get('forbiddenAliases') || ''),
+          }),
+        });
+        event.target.reset();
+        toast('规则已保存');
+        renderActivePage();
+      }
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+
+  const es = new EventSource('/api/events');
+  es.addEventListener('catalog', () => {
+    if (state.projectId) {
+      resolveCurrentContext().then(() => {
+        mountNavTabs();
+        mountReaderActions();
+        if (state.activePage) renderActivePage();
+      });
+    }
+  });
+}
+
+bindEvents();
+syncAll();

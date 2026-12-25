@@ -1,0 +1,223 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { fileExists, normalizeNewlines, parseArgs, readJson, stripFrontmatter } from './lib/common.mjs';
+import { checkForeshadowLedger } from './check_foreshadow.mjs';
+
+async function readTextIfExists(filePath) {
+  return (await fileExists(filePath)) ? fs.readFile(filePath, 'utf8') : null;
+}
+
+async function listMarkdownFilesRecursive(dir) {
+  if (!(await fileExists(dir))) return [];
+  const entries = await fs.readdir(dir, { withFileTypes: true });
+  const results = [];
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...(await listMarkdownFilesRecursive(full)));
+    } else if (entry.isFile() && /\.(?:md|txt)$/i.test(entry.name)) {
+      results.push(full);
+    }
+  }
+  return results;
+}
+
+function parseSourceChapterFromFrontmatter(text) {
+  const normalized = normalizeNewlines(text);
+  if (!normalized.startsWith('---\n')) return null;
+  const end = normalized.indexOf('\n---\n', 4);
+  if (end === -1) return null;
+  const fm = normalized.slice(4, end);
+  const match = fm.match(/(?:^|\n)(?:chapter|source_chapter|introduced_at)\s*:\s*(\d+)/i);
+  return match ? Number(match[1]) : null;
+}
+
+function extractQueryTerms(query) {
+  return String(query ?? '')
+    .split(/[\s,，、;；/]+/)
+    .map((term) => term.trim())
+    .filter((term) => term.length >= 2);
+}
+
+/**
+ * Tier 1 默认只读本地检索（零依赖，带 maxChapter < N 时序围栏）。
+ * 未来 Tier 2 向量/混合检索插件只需传入 options.retriever 实现同一签名。
+ */
+export async function retrieveKnowledge(query, scope) {
+  const { bookDir, maxChapter, limit = 5, dirs = ['wiki', 'raw'] } = scope;
+  const terms = extractQueryTerms(query);
+  if (terms.length === 0) return [];
+
+  const candidates = [];
+  for (const rel of dirs) {
+    const files = await listMarkdownFilesRecursive(path.join(bookDir, rel));
+    for (const file of files) {
+      const relFile = path.relative(bookDir, file).replace(/\\/g, '/');
+      if (relFile === 'wiki/index.md' || relFile === 'wiki/log.md') {
+        continue;
+      }
+      const raw = await fs.readFile(file, 'utf8');
+      const sourceChapter = parseSourceChapterFromFrontmatter(raw);
+      // 强制时序围栏：禁止召回未来章节或当章尚未发生的资料
+      if (maxChapter !== null && sourceChapter !== null && sourceChapter >= maxChapter) {
+        continue;
+      }
+      const body = stripFrontmatter(raw);
+      let score = 0;
+      let firstSnippet = '';
+      for (const term of terms) {
+        const lowerBody = body.toLowerCase();
+        const lowerTerm = term.toLowerCase();
+        let idx = lowerBody.indexOf(lowerTerm);
+        if (idx === -1) continue;
+        while (idx !== -1) {
+          score += 1;
+          if (!firstSnippet) {
+            firstSnippet = body.slice(Math.max(0, idx - 30), Math.min(body.length, idx + 120)).replace(/\s+/g, ' ').trim();
+          }
+          idx = lowerBody.indexOf(lowerTerm, idx + lowerTerm.length);
+        }
+      }
+      if (score > 0) {
+        candidates.push({
+          file: path.relative(bookDir, file),
+          sourceChapter,
+          score,
+          snippet: firstSnippet,
+        });
+      }
+    }
+  }
+
+  return candidates
+    .sort((a, b) => b.score - a.score || a.file.localeCompare(b.file))
+    .slice(0, limit);
+}
+
+export function sliceCharacterTimelineBefore(timeline, targetChapter, characterFilter = []) {
+  const events = Array.isArray(timeline?.events) ? timeline.events : [];
+  const allow = characterFilter.length > 0 ? new Set(characterFilter) : null;
+  const latest = {};
+
+  const sorted = [...events]
+    .filter((ev) => Number(ev.chapter) < Number(targetChapter))
+    .filter((ev) => !allow || allow.has(ev.character))
+    .sort((a, b) => Number(a.chapter) - Number(b.chapter));
+
+  for (const ev of sorted) {
+    const name = ev.character;
+    if (!name) continue;
+    latest[name] = {
+      ...(latest[name] ?? {}),
+      asOfChapter: Number(ev.chapter),
+      ...(ev.location !== undefined ? { location: ev.location } : {}),
+      ...(ev.status !== undefined ? { status: ev.status } : {}),
+      ...(ev.known_facts !== undefined ? { known_facts: ev.known_facts } : {}),
+      ...(ev.unknown_or_misbelief !== undefined ? { unknown_or_misbelief: ev.unknown_or_misbelief } : {}),
+      ...(ev.inventory_or_money !== undefined ? { inventory_or_money: ev.inventory_or_money } : {}),
+      ...(ev.notes !== undefined ? { notes: ev.notes } : {}),
+    };
+  }
+  return latest;
+}
+
+function extractCalibrationExcerpt(styleMarkdown, maxChars = 1000) {
+  if (!styleMarkdown) return '';
+  const normalized = normalizeNewlines(styleMarkdown);
+  const marker = normalized.indexOf('校准段落');
+  if (marker === -1) return normalized.slice(0, maxChars).trim();
+  return normalized.slice(marker, marker + maxChars).trim();
+}
+
+export async function buildContextPack(bookDir, targetChapter, options = {}) {
+  const planPath = path.join(bookDir, '02-写作计划.json');
+  const plan = (await fileExists(planPath)) ? await readJson(planPath) : { chapters: [] };
+  const chapters = Array.isArray(plan.chapters) ? plan.chapters : [];
+  const chapterEntry = chapters.find((c) => Number(c.number ?? c.chapterNumber) === Number(targetChapter)) ?? null;
+  const prevEntry = chapters.find((c) => Number(c.number ?? c.chapterNumber) === Number(targetChapter) - 1) ?? null;
+
+  const characters = Array.isArray(options.characters)
+    ? options.characters
+    : Array.isArray(chapterEntry?.characters) ? chapterEntry.characters : [];
+
+  const timelinePath = path.join(bookDir, '05-角色状态时间线.json');
+  const timeline = (await fileExists(timelinePath)) ? await readJson(timelinePath) : null;
+  const characterHardFacts = timeline ? sliceCharacterTimelineBefore(timeline, targetChapter, characters) : {};
+
+  const foreshadowPath = path.join(bookDir, '04-伏笔账本.json');
+  const foreshadowLedger = (await fileExists(foreshadowPath)) ? await readJson(foreshadowPath) : null;
+  const foreshadowAlerts = foreshadowLedger ? checkForeshadowLedger(foreshadowLedger, targetChapter).findings : [];
+
+  const hardRulesPath = path.join(bookDir, '06-硬数字与规则表.json');
+  const hardRules = (await fileExists(hardRulesPath)) ? await readJson(hardRulesPath) : null;
+
+  const wikiIndex = await readTextIfExists(path.join(bookDir, 'wiki', 'index.md'));
+  const styleDoc = (await readTextIfExists(path.join(bookDir, '03-文风与红线.md')))
+    ?? (await readTextIfExists(path.join(bookDir, '03-文风基准.md')));
+
+  let previousTail = '';
+  if (prevEntry?.filePath) {
+    const prevPath = path.isAbsolute(prevEntry.filePath) ? prevEntry.filePath : path.join(bookDir, prevEntry.filePath);
+    const prevText = await readTextIfExists(prevPath);
+    if (prevText) {
+      const body = stripFrontmatter(prevText).trim();
+      previousTail = body.slice(-Number(options.tailChars ?? 800));
+    }
+  }
+
+  const retriever = typeof options.retriever === 'function' ? options.retriever : retrieveKnowledge;
+  const queryText = options.query ?? chapterEntry?.title ?? '';
+  const knowledgeHits = queryText
+    ? await retriever(queryText, { bookDir, maxChapter: Number(targetChapter), limit: 5 })
+    : [];
+
+  const foldedSummaries = [];
+  const summaryDir = path.join(bookDir, 'summaries');
+  const summaryFiles = await listMarkdownFilesRecursive(summaryDir);
+  for (const file of summaryFiles.sort().slice(-3)) {
+    foldedSummaries.push({
+      file: path.relative(bookDir, file),
+      excerpt: (await fs.readFile(file, 'utf8')).slice(0, 1200).trim(),
+    });
+  }
+
+  return {
+    targetChapter: Number(targetChapter),
+    chapterPlan: chapterEntry,
+    characterHardFacts,
+    foreshadowAlerts,
+    hardRules,
+    wikiIndexExcerpt: wikiIndex ? wikiIndex.slice(0, 1500).trim() : '',
+    foldedSummaries,
+    knowledgeHits,
+    // 语态锚点强制放在结构最后：防跨章文风漂移
+    voiceAnchors: {
+      styleCalibration: extractCalibrationExcerpt(styleDoc),
+      previousChapterTail: previousTail,
+    },
+  };
+}
+
+async function main() {
+  const { positional, flags } = parseArgs(process.argv.slice(2));
+  const [bookDirArg, chapterArg] = positional;
+  if (!bookDirArg || !chapterArg) {
+    console.error('用法：node context_pack.mjs <bookDir> <chapterNumber> [--query "关键词1 关键词2"] [--tail-chars 800]');
+    process.exit(2);
+  }
+  try {
+    const pack = await buildContextPack(path.resolve(bookDirArg), Number(chapterArg), {
+      query: typeof flags.query === 'string' ? flags.query : undefined,
+      tailChars: flags['tail-chars'] ? Number(flags['tail-chars']) : undefined,
+    });
+    console.log(JSON.stringify(pack, null, 2));
+  } catch (err) {
+    console.error(err.message);
+    process.exit(2);
+  }
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  main();
+}

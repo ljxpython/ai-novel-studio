@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 1,
+  "description": "净室编写的中文网文文风流派模板，供新书绑定并在 03-文风基准.md 中细化。",
+  "styles": [
+    {
+      "id": "fanqie-fast-payoff",
+      "name": "番茄快节奏爽文",
+      "genres": ["都市", "重生", "神豪", "系统", "脑洞"],
+      "recommendedWordsPerChapter": 2000,
+      "paragraphRule": {
+        "maxCharsPerParagraph": 110,
+        "dialogueOnOwnLine": true,
+        "style": "一句或两句一段，手机竖屏易读，关键反转与钩子单独成段。"
+      },
+      "pacing": "开篇即冲突，每 2-3 章小爽点，每 10 章大高潮，绝不隔夜憋屈。",
+      "dialogueStyle": "短促、直白、有火药味，避免书面长句和绕弯说教。",
+      "emotionPolicy": "情绪落到动作、结果和利益反转，禁止大段心理独白。",
+      "endingHook": "每章最后一句停在悬念、新线索、即将打脸或危机倒计时。"
+    },
+    {
+      "id": "suspense-pressure",
+      "name": "悬疑压迫流",
+      "genres": ["悬疑", "规则怪谈", "无限流", "刑侦", "惊悚"],
+      "recommendedWordsPerChapter": 2500,
+      "paragraphRule": {
+        "maxCharsPerParagraph": 140,
+        "dialogueOnOwnLine": true,
+        "style": "紧张段落缩短句长加快呼吸，线索段落保持清晰克制。"
+      },
+      "pacing": "异常细节逐层递进，信息差驱动压迫感，小解密带出更大谜题。",
+      "dialogueStyle": "克制、藏话、答非所问，用信息不对称制造寒意。",
+      "emotionPolicy": "用感官反常和微动作制造不安，避免直接喊“好可怕”。",
+      "endingHook": "停在规则矛盾点、关键证物反转或新死者/新规则出现。"
+    },
+    {
+      "id": "urban-realism",
+      "name": "都市冷峻现实流",
+      "genres": ["都市", "职场", "商战", "行业文"],
+      "recommendedWordsPerChapter": 2600,
+      "paragraphRule": {
+        "maxCharsPerParagraph": 160,
+        "dialogueOnOwnLine": true,
+        "style": "留有生活质感与行业细节，避免过于空洞或碎片化。"
+      },
+      "pacing": "利益交换与局面博弈稳步推进，每章有清晰的得失账。",
+      "dialogueStyle": "讲分寸、留退路、带潜台词，符合各自岗位与社会阅历。",
+      "emotionPolicy": "用账目、体面、眼神和嘴硬表现压力，不写矫情鸡汤。",
+      "endingHook": "停在谈判底牌翻开、意外来电或局势突变的一刻。"
+    },
+    {
+      "id": "light-comedy",
+      "name": "轻快吐槽流",
+      "genres": ["轻小说", "日常", "脑洞", "穿越", "萌宝"],
+      "recommendedWordsPerChapter": 2200,
+      "paragraphRule": {
+        "maxCharsPerParagraph": 120,
+        "dialogueOnOwnLine": true,
+        "style": "节奏轻盈，善用短句反差制造笑点。"
+      },
+      "pacing": "误会与反差密集，严肃设定搭配接地气反应形成喜感。",
+      "dialogueStyle": "自然口语，接梗利落，避免强行堆过时网络热词。",
+      "emotionPolicy": "轻松外显，人物吃瘪后有可爱或嘴硬的找补。",
+      "endingHook": "停在乌龙升级、社死瞬间或新角色突然上门。"
+    },
+    {
+      "id": "ensemble-epic",
+      "name": "长线群像史诗流",
+      "genres": ["仙侠", "奇幻", "历史", "科幻", "争霸"],
+      "recommendedWordsPerChapter": 3200,
+      "paragraphRule": {
+        "maxCharsPerParagraph": 180,
+        "dialogueOnOwnLine": true,
+        "style": "叙事沉稳有层次，适合 500-1000 章分卷展开。"
+      },
+      "pacing": "按卷与弧推进，多线伏笔长距呼应，大高潮后允许短暂沉淀。",
+      "dialogueStyle": "按阵营、身份和时代背景严格区分语域与口吻。",
+      "emotionPolicy": "以立场冲突与抉择代价承载厚重感，避免廉价口号。",
+      "endingHook": "停在格局变动、隐线浮现或大战将启的临界点。"
+    }
+  ]
+}

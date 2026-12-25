@@ -1,0 +1,26 @@
+{
+  "name": "ai-novel-studio",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "File-First AI novel studio harness powered by coding agents (MIT baselines, zero global install).",
+  "engines": {
+    "node": ">=16"
+  },
+  "scripts": {
+    "workbench": "node .agents/skills/chinese-novelist/scripts/visual/workbench.mjs --workspace ./books",
+    "workbench:detach": "node .agents/skills/chinese-novelist/scripts/visual/workbench.mjs --workspace ./books --detach",
+    "check:wordcount": "node .agents/skills/chinese-novelist/scripts/writing/check_chapter_wordcount.mjs",
+    "check:prose": "node scripts/writing/check_prose_quality.mjs",
+    "check:foreshadow": "node scripts/writing/check_foreshadow.mjs",
+    "check:project": "node .agents/skills/chinese-novelist/scripts/writing/validate_project.mjs",
+    "check:evidence": "python3 .agents/skills/karpathy-llm-wiki/scripts/check_evidence.py",
+    "guard": "node scripts/writing/write_guard.mjs",
+    "context:pack": "node scripts/writing/context_pack.mjs",
+    "export:fanqie": "node scripts/export/export_fanqie.mjs",
+    "test:studio": "node --test scripts/tests/*.test.mjs",
+    "test:writing": "node --test .agents/skills/chinese-novelist/scripts/writing/tests/*.test.mjs",
+    "test:visual": "node --test .agents/skills/chinese-novelist/scripts/visual/tests/*.test.mjs",
+    "test:wiki": "python3 -m unittest discover -s .agents/skills/karpathy-llm-wiki/tests -p \"test_*.py\""
+  }
+}

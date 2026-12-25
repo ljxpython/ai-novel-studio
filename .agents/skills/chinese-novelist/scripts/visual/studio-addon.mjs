@@ -1,0 +1,685 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  fileExists,
+  readJson,
+  writeJsonAtomic,
+  sha256,
+  normalizeNewlines,
+} from '../../../../../scripts/writing/lib/common.mjs';
+import { setChapterLock, resolveChapterPath } from '../../../../../scripts/writing/write_guard.mjs';
+import { analyzeProseQuality } from '../../../../../scripts/writing/check_prose_quality.mjs';
+import { checkForeshadowLedger } from '../../../../../scripts/writing/check_foreshadow.mjs';
+import { formatForFanqie } from '../../../../../scripts/export/export_fanqie.mjs';
+import {
+  buildLineDiff,
+  createBookProject,
+  loadStyleTemplates,
+} from '../../../../../scripts/writing/studio_project.mjs';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../..');
+const DEFAULT_ANTI_AI_RULES_PATH = path.join(REPO_ROOT, 'assets/anti-ai/rules.json');
+
+function padChapter(num) {
+  return String(num).padStart(4, '0');
+}
+
+function assertInside(baseDir, targetPath) {
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedTarget = path.resolve(targetPath);
+  if (resolvedTarget !== resolvedBase && !resolvedTarget.startsWith(`${resolvedBase}${path.sep}`)) {
+    throw Object.assign(new Error('路径越界，已拒绝访问'), { status: 403 });
+  }
+  return resolvedTarget;
+}
+
+async function listWikiFiles(projectDir) {
+  const wikiDir = path.join(projectDir, 'wiki');
+  if (!(await fileExists(wikiDir))) return [];
+  const results = [];
+  async function walk(dir) {
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(full);
+      } else if (entry.isFile() && /\.md$/i.test(entry.name)) {
+        const stat = await fs.stat(full);
+        results.push({
+          path: path.relative(projectDir, full).replace(/\\/g, '/'),
+          name: entry.name.replace(/\.md$/i, ''),
+          size: stat.size,
+          updatedAt: stat.mtime.toISOString(),
+        });
+      }
+    }
+  }
+  await walk(wikiDir);
+  return results.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+async function getReviewPath(projectDir, chapterNumber) {
+  return assertInside(projectDir, path.join(projectDir, 'reviews', `ch${padChapter(chapterNumber)}.json`));
+}
+
+async function readChapterReviews(projectDir, chapterNumber) {
+  const filePath = await getReviewPath(projectDir, chapterNumber);
+  if (!(await fileExists(filePath))) return { chapterNumber, items: [] };
+  return readJson(filePath);
+}
+
+async function countAllOpenReviews(projectDir) {
+  const dir = path.join(projectDir, 'reviews');
+  if (!(await fileExists(dir))) return {};
+  const counts = {};
+  const entries = await fs.readdir(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isFile() || !/^ch\d+\.json$/i.test(entry.name)) continue;
+    try {
+      const data = await readJson(path.join(dir, entry.name));
+      const num = Number(data.chapterNumber ?? entry.name.replace(/\D/g, ''));
+      const openCount = (data.items ?? []).filter((item) => item.status !== 'resolved').length;
+      if (num > 0 && openCount > 0) counts[num] = openCount;
+    } catch {
+      // 忽略损坏文件
+    }
+  }
+  return counts;
+}
+
+async function readInbox(projectDir) {
+  const inboxPath = path.join(projectDir, 'inbox.json');
+  if (!(await fileExists(inboxPath))) return { schemaVersion: 1, tasks: [] };
+  const data = await readJson(inboxPath);
+  return { schemaVersion: 1, tasks: Array.isArray(data.tasks) ? data.tasks : [] };
+}
+
+async function readDialogues(projectDir) {
+  const filePath = path.join(projectDir, 'dialogues.json');
+  if (!(await fileExists(filePath))) return { schemaVersion: 1, threads: [] };
+  const data = await readJson(filePath);
+  return { schemaVersion: 1, threads: Array.isArray(data.threads) ? data.threads : [] };
+}
+
+function summarizeDialogues(data) {
+  const threads = Array.isArray(data?.threads) ? data.threads : [];
+  let unreadCount = 0;
+  let openThreads = 0;
+  for (const th of threads) {
+    if (th.status !== 'resolved') openThreads += 1;
+    for (const msg of th.messages ?? []) {
+      if (msg.role === 'user' && msg.status === 'unread') unreadCount += 1;
+    }
+  }
+  return { unreadCount, openThreads };
+}
+
+async function resolveProjectDir(catalog, projectId) {
+  const project = catalog.getProject(projectId);
+  if (!project) return null;
+  const candidate = path.resolve(catalog.workspace, project.relativePath || project.folderName || project.title || '');
+  if (await fileExists(candidate)) {
+    return { project, projectDir: assertInside(catalog.workspace, candidate) };
+  }
+  const { idFor } = await import('./paths.mjs');
+  if (idFor('.') === projectId) {
+    return { project, projectDir: path.resolve(catalog.workspace) };
+  }
+  const entries = await fs.readdir(catalog.workspace, { withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+    const rel = path.relative(catalog.workspace, path.join(catalog.workspace, entry.name));
+    if (idFor(rel) === projectId) {
+      return { project, projectDir: assertInside(catalog.workspace, path.join(catalog.workspace, entry.name)) };
+    }
+  }
+  return null;
+}
+
+async function findPlanEntry(projectDir, chapterNumber) {
+  const planPath = path.join(projectDir, '02-写作计划.json');
+  if (!(await fileExists(planPath))) return null;
+  const plan = await readJson(planPath);
+  const entry = (plan.chapters ?? []).find(
+    (c) => Number(c.number ?? c.chapterNumber) === Number(chapterNumber),
+  );
+  return entry ? { plan, entry } : null;
+}
+
+async function readChapterText(projectDir, chapterNumber) {
+  const found = await findPlanEntry(projectDir, chapterNumber);
+  if (found?.entry?.filePath) {
+    const chPath = assertInside(projectDir, await resolveChapterPath(projectDir, found.entry));
+    if (await fileExists(chPath)) {
+      return { text: await fs.readFile(chPath, 'utf8'), entry: found.entry, filePath: chPath };
+    }
+  }
+  return null;
+}
+
+/**
+ * 处理 /api/studio/* 增强接口；未命中返回 false，交回原有 server.mjs 逻辑。
+ */
+export async function handleStudioRoute({ req, res, url, pathname, catalog, sessionToken, readBody, broadcast, json }) {
+  if (!pathname.startsWith('/api/studio/')) return false;
+
+  const isWrite = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
+  if (isWrite && req.headers['x-workbench-token'] !== sessionToken) {
+    json(403, { error: '写操作需要当前会话授权（X-Workbench-Token）' });
+    return true;
+  }
+
+  try {
+    // 0. 元数据（文风模板列表，供前端新建作品弹窗使用）
+    if (pathname === '/api/studio/meta' && req.method === 'GET') {
+      json(200, {
+        styles: await loadStyleTemplates(),
+        workspace: catalog.workspace,
+      });
+      return true;
+    }
+
+    // 0.5 新建作品（或一键生成带 2 章样例的演示书）
+    if (pathname === '/api/studio/books' && req.method === 'POST') {
+      const body = JSON.parse(await readBody(req, 32 * 1024));
+      const created = await createBookProject(catalog.workspace, body);
+      await broadcast();
+      json(201, created);
+      return true;
+    }
+
+    // 1. 项目审阅总览
+    const statusMatch = pathname.match(/^\/api\/studio\/projects\/([a-f\d]{20})\/status$/);
+    if (statusMatch && req.method === 'GET') {
+      const resolved = await resolveProjectDir(catalog, statusMatch[1]);
+      if (!resolved) { json(404, { error: '作品不存在' }); return true; }
+      const { projectDir } = resolved;
+      const planPath = path.join(projectDir, '02-写作计划.json');
+      const plan = (await fileExists(planPath)) ? await readJson(planPath) : { chapters: [] };
+      const reviewCounts = await countAllOpenReviews(projectDir);
+      const chapterMeta = {};
+      let latestChapter = 1;
+      for (const ch of plan.chapters ?? []) {
+        const num = Number(ch.number ?? ch.chapterNumber);
+        if (!Number.isFinite(num)) continue;
+        latestChapter = Math.max(latestChapter, num);
+        chapterMeta[num] = {
+          number: num,
+          title: ch.title ?? '',
+          status: ch.status ?? 'pending',
+          locked: Boolean(ch.locked),
+          content_hash: ch.content_hash ?? null,
+          openReviews: reviewCounts[num] ?? 0,
+          qualityDebtCount: Array.isArray(ch.quality_debt) ? ch.quality_debt.length : 0,
+        };
+      }
+      const foreshadowPath = path.join(projectDir, '04-伏笔账本.json');
+      const foreshadowSummary = (await fileExists(foreshadowPath))
+        ? checkForeshadowLedger(await readJson(foreshadowPath), latestChapter).stats
+        : null;
+      const inbox = await readInbox(projectDir);
+      const pendingTasks = inbox.tasks.filter((t) => t.status !== 'done').length;
+      const dialogues = await readDialogues(projectDir);
+      const dlgSummary = summarizeDialogues(dialogues);
+      const wikiFiles = await listWikiFiles(projectDir);
+      json(200, {
+        projectId: statusMatch[1],
+        projectTitle: resolved.project.title || path.basename(projectDir),
+        relativePath: path.relative(catalog.workspace, projectDir).replace(/\\/g, '/'),
+        chapterMeta,
+        foreshadowSummary,
+        pendingTasks,
+        unreadDialogues: dlgSummary.unreadCount,
+        openDialogueThreads: dlgSummary.openThreads,
+        wikiCount: wikiFiles.length,
+        hasHardRules: await fileExists(path.join(projectDir, '06-硬数字与规则表.json')),
+      });
+      return true;
+    }
+
+    // 2. 锁定 / 解锁章节（WriteGuard）
+    const lockMatch = pathname.match(/^\/api\/studio\/projects\/([a-f\d]{20})\/chapters\/(\d+)\/lock$/);
+    if (lockMatch && req.method === 'POST') {
+      const resolved = await resolveProjectDir(catalog, lockMatch[1]);
+      if (!resolved) { json(404, { error: '作品不存在' }); return true; }
+      const body = JSON.parse(await readBody(req, 4096));
+      const result = await setChapterLock(resolved.projectDir, Number(lockMatch[2]), Boolean(body.locked));
+      await broadcast();
+      json(200, result);
+      return true;
+    }
+
+    // 3. 单章正文质量体检
+    const proseMatch = pathname.match(/^\/api\/studio\/projects\/([a-f\d]{20})\/chapters\/(\d+)\/prose-check$/);
+    if (proseMatch && req.method === 'GET') {
+      const resolved = await resolveProjectDir(catalog, proseMatch[1]);
+      if (!resolved) { json(404, { error: '作品不存在' }); return true; }
+      const chapterNumber = Number(proseMatch[2]);
+      const loaded = await readChapterText(resolved.projectDir, chapterNumber);
+      if (!loaded) { json(404, { error: `未找到第 ${chapterNumber} 章正文` }); return true; }
+      const ruleSet = (await fileExists(DEFAULT_ANTI_AI_RULES_PATH))
+        ? await readJson(DEFAULT_ANTI_AI_RULES_PATH)
+        : { rules: [] };
+      const hardRulesPath = path.join(resolved.projectDir, '06-硬数字与规则表.json');
+      const hardRules = (await fileExists(hardRulesPath)) ? await readJson(hardRulesPath) : null;
+      const maxChars = Number(url.searchParams.get('maxParagraphChars') || 110);
+      const report = analyzeProseQuality({
+        content: loaded.text,
+        rules: ruleSet.rules ?? [],
+        hardRules,
+        chapterNumber,
+        maxParagraphChars: Number.isFinite(maxChars) && maxChars >= 40 ? maxChars : 110,
+      });
+      json(200, {
+        chapterNumber,
+        locked: Boolean(loaded.entry.locked),
+        content_hash: sha256(loaded.text),
+        ...report,
+      });
+      return true;
+    }
+
+    // 3.5 章节版本 Diff（对比本地快照 .snapshots/chXXXX.prev.md）
+    const diffMatch = pathname.match(/^\/api\/studio\/projects\/([a-f\d]{20})\/chapters\/(\d+)\/diff$/);
+    if (diffMatch && req.method === 'GET') {
+      const resolved = await resolveProjectDir(catalog, diffMatch[1]);
+      if (!resolved) { json(404, { error: '作品不存在' }); return true; }
+      const chapterNumber = Number(diffMatch[2]);
+      const loaded = await readChapterText(resolved.projectDir, chapterNumber);
+      if (!loaded) { json(404, { error: `未找到第 ${chapterNumber} 章正文` }); return true; }
+      const snapPath = path.join(resolved.projectDir, 'reviews', '.snapshots', `ch${padChapter(chapterNumber)}.prev.md`);
+      if (!(await fileExists(snapPath))) {
+        json(200, { hasSnapshot: false, changedLines: 0, rows: [] });
+        return true;
+      }
+      const prev = await fs.readFile(snapPath, 'utf8');
+      json(200, { hasSnapshot: true, ...buildLineDiff(prev, loaded.text) });
+      return true;
+    }
+
+    // 4. 章节批注读取与写入
+    const reviewMatch = pathname.match(/^\/api\/studio\/projects\/([a-f\d]{20})\/chapters\/(\d+)\/reviews$/);
+    if (reviewMatch) {
+      const resolved = await resolveProjectDir(catalog, reviewMatch[1]);
+      if (!resolved) { json(404, { error: '作品不存在' }); return true; }
+      const chapterNumber = Number(reviewMatch[2]);
+      if (req.method === 'GET') {
+        json(200, await readChapterReviews(resolved.projectDir, chapterNumber));
+        return true;
+      }
+      if (req.method === 'POST') {
+        const body = JSON.parse(await readBody(req, 16 * 1024));
+        const current = await readChapterReviews(resolved.projectDir, chapterNumber);
+        const items = Array.isArray(current.items) ? current.items : [];
+        if (body.action === 'resolve' && body.id) {
+          const target = items.find((item) => item.id === body.id);
+          if (!target) { json(404, { error: '未找到该批注' }); return true; }
+          target.status = body.resolved === false ? 'open' : 'resolved';
+          target.updatedAt = new Date().toISOString();
+        } else if (body.action === 'delete' && body.id) {
+          const idx = items.findIndex((item) => item.id === body.id);
+          if (idx === -1) { json(404, { error: '未找到该批注' }); return true; }
+          items.splice(idx, 1);
+        } else {
+          const note = String(body.note ?? '').trim();
+          if (!note) { json(400, { error: '批注内容不能为空' }); return true; }
+          items.unshift({
+            id: `rev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            type: ['revise', 'logic', 'foreshadow', 'note'].includes(body.type) ? body.type : 'revise',
+            excerpt: String(body.excerpt ?? '').trim().slice(0, 120),
+            note: note.slice(0, 1000),
+            status: 'open',
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          });
+        }
+        const next = { chapterNumber, items };
+        await writeJsonAtomic(await getReviewPath(resolved.projectDir, chapterNumber), next);
+        await broadcast();
+        json(200, next);
+        return true;
+      }
+    }
+
+    // 4.5 待办收件箱（路线 1：前端下单 → inbox.json → 任意 Agent 执行）
+    const inboxMatch = pathname.match(/^\/api\/studio\/projects\/([a-f\d]{20})\/inbox$/);
+    if (inboxMatch) {
+      const resolved = await resolveProjectDir(catalog, inboxMatch[1]);
+      if (!resolved) { json(404, { error: '作品不存在' }); return true; }
+      const inboxPath = path.join(resolved.projectDir, 'inbox.json');
+      if (req.method === 'GET') {
+        json(200, await readInbox(resolved.projectDir));
+        return true;
+      }
+      if (req.method === 'POST') {
+        const body = JSON.parse(await readBody(req, 16 * 1024));
+        const inbox = await readInbox(resolved.projectDir);
+        if (body.action === 'toggle' && body.id) {
+          const task = inbox.tasks.find((t) => t.id === body.id);
+          if (!task) { json(404, { error: '未找到待办任务' }); return true; }
+          task.status = task.status === 'done' ? 'pending' : 'done';
+          task.updatedAt = new Date().toISOString();
+        } else if (body.action === 'delete' && body.id) {
+          const idx = inbox.tasks.findIndex((t) => t.id === body.id);
+          if (idx === -1) { json(404, { error: '未找到待办任务' }); return true; }
+          inbox.tasks.splice(idx, 1);
+        } else {
+          const prompt = String(body.prompt ?? '').trim();
+          if (!prompt) { json(400, { error: '任务内容不能为空' }); return true; }
+          inbox.tasks.unshift({
+            id: `task_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            type: ['plan', 'write_chapter', 'revise_chapter', 'wiki_lint', 'summarize', 'custom'].includes(body.type)
+              ? body.type
+              : 'custom',
+            chapterNumber: body.chapterNumber ? Number(body.chapterNumber) : null,
+            prompt: prompt.slice(0, 1500),
+            status: 'pending',
+            createdAt: new Date().toISOString(),
+          });
+        }
+        await writeJsonAtomic(inboxPath, inbox);
+        await broadcast();
+        json(200, inbox);
+        return true;
+      }
+    }
+
+    // 4.6 异步对话信箱（dialogues.json：前端留言 ↔ 终端 AI 读取分析并回写）
+    const dlgMatch = pathname.match(/^\/api\/studio\/projects\/([a-f\d]{20})\/dialogues$/);
+    if (dlgMatch) {
+      const resolved = await resolveProjectDir(catalog, dlgMatch[1]);
+      if (!resolved) { json(404, { error: '作品不存在' }); return true; }
+      const dlgPath = path.join(resolved.projectDir, 'dialogues.json');
+      if (req.method === 'GET') {
+        const data = await readDialogues(resolved.projectDir);
+        json(200, { ...data, ...summarizeDialogues(data) });
+        return true;
+      }
+      if (req.method === 'POST') {
+        const body = JSON.parse(await readBody(req, 32 * 1024));
+        const data = await readDialogues(resolved.projectDir);
+        const now = new Date().toISOString();
+        const action = body.action || 'new-thread';
+
+        if (action === 'new-thread') {
+          const content = String(body.content ?? '').trim();
+          if (!content) { json(400, { error: '留言内容不能为空' }); return true; }
+          const title = String(body.title ?? '').trim() || content.slice(0, 26);
+          const role = body.role === 'agent' ? 'agent' : 'user';
+          const thread = {
+            id: `th_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            title: title.slice(0, 80),
+            chapterNumber: body.chapterNumber ? Number(body.chapterNumber) : null,
+            excerpt: String(body.excerpt ?? '').trim().slice(0, 160),
+            status: 'open',
+            createdAt: now,
+            updatedAt: now,
+            messages: [
+              {
+                id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                role,
+                author: String(body.author || (role === 'agent' ? 'Agent' : '作者')).slice(0, 32),
+                content: content.slice(0, 4000),
+                status: role === 'agent' ? 'replied' : 'unread',
+                createdAt: now,
+              },
+            ],
+          };
+          data.threads.unshift(thread);
+          await writeJsonAtomic(dlgPath, data);
+          await broadcast();
+          json(201, { ...data, activeThreadId: thread.id, ...summarizeDialogues(data) });
+          return true;
+        }
+
+        const thread = data.threads.find((t) => t.id === body.threadId);
+        if (!thread) { json(404, { error: '未找到该对话话题' }); return true; }
+
+        if (action === 'reply') {
+          const content = String(body.content ?? '').trim();
+          if (!content) { json(400, { error: '回复内容不能为空' }); return true; }
+          const role = body.role === 'agent' ? 'agent' : 'user';
+          if (role === 'agent') {
+            for (const m of thread.messages ?? []) {
+              if (m.role === 'user' && m.status === 'unread') m.status = 'replied';
+            }
+          }
+          thread.messages = Array.isArray(thread.messages) ? thread.messages : [];
+          thread.messages.push({
+            id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+            role,
+            author: String(body.author || (role === 'agent' ? 'Agent' : '作者')).slice(0, 32),
+            content: content.slice(0, 4000),
+            status: role === 'agent' ? 'replied' : 'unread',
+            createdAt: now,
+          });
+          thread.status = 'open';
+          thread.updatedAt = now;
+          await writeJsonAtomic(dlgPath, data);
+          await broadcast();
+          json(200, { ...data, activeThreadId: thread.id, ...summarizeDialogues(data) });
+          return true;
+        }
+
+        if (action === 'resolve-thread') {
+          const nextStatus = thread.status === 'resolved' ? 'open' : 'resolved';
+          thread.status = nextStatus;
+          if (nextStatus === 'resolved') {
+            for (const m of thread.messages ?? []) {
+              if (m.status === 'unread') m.status = 'resolved';
+            }
+          }
+          thread.updatedAt = now;
+          await writeJsonAtomic(dlgPath, data);
+          await broadcast();
+          json(200, { ...data, activeThreadId: thread.id, ...summarizeDialogues(data) });
+          return true;
+        }
+
+        if (action === 'delete-thread') {
+          data.threads = data.threads.filter((t) => t.id !== thread.id);
+          await writeJsonAtomic(dlgPath, data);
+          await broadcast();
+          json(200, { ...data, ...summarizeDialogues(data) });
+          return true;
+        }
+
+        if (action === 'to-inbox') {
+          const inboxPath = path.join(resolved.projectDir, 'inbox.json');
+          const inbox = await readInbox(resolved.projectDir);
+          const lastMsg = [...(thread.messages ?? [])].reverse()[0];
+          const taskPrompt = String(body.prompt || `${thread.title}：${lastMsg?.content || ''}`).trim().slice(0, 1500);
+          inbox.tasks.unshift({
+            id: `task_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            type: thread.chapterNumber ? 'revise_chapter' : 'custom',
+            chapterNumber: thread.chapterNumber ?? null,
+            prompt: taskPrompt,
+            sourceThreadId: thread.id,
+            status: 'pending',
+            createdAt: now,
+          });
+          await writeJsonAtomic(inboxPath, inbox);
+          await broadcast();
+          json(200, { ok: true, inbox, ...summarizeDialogues(data) });
+          return true;
+        }
+
+        json(400, { error: `不支持的操作：${action}` });
+        return true;
+      }
+    }
+
+    // 5. 伏笔账本读取与可视化维护
+    const fsMatch = pathname.match(/^\/api\/studio\/projects\/([a-f\d]{20})\/foreshadow$/);
+    if (fsMatch) {
+      const resolved = await resolveProjectDir(catalog, fsMatch[1]);
+      if (!resolved) { json(404, { error: '作品不存在' }); return true; }
+      const ledgerPath = path.join(resolved.projectDir, '04-伏笔账本.json');
+      if (req.method === 'GET') {
+        if (!(await fileExists(ledgerPath))) {
+          json(200, { exists: false, items: [], findings: [], stats: null });
+          return true;
+        }
+        const ledger = await readJson(ledgerPath);
+        const planPath = path.join(resolved.projectDir, '02-写作计划.json');
+        const plan = (await fileExists(planPath)) ? await readJson(planPath) : { chapters: [] };
+        const maxCh = Math.max(1, ...(plan.chapters ?? []).map((c) => Number(c.number ?? c.chapterNumber) || 1));
+        const requested = Number(url.searchParams.get('chapter') || maxCh);
+        const report = checkForeshadowLedger(ledger, requested);
+        json(200, { exists: true, items: ledger.items ?? [], ...report });
+        return true;
+      }
+      if (req.method === 'POST') {
+        const body = JSON.parse(await readBody(req, 16 * 1024));
+        const ledger = (await fileExists(ledgerPath))
+          ? await readJson(ledgerPath)
+          : { schemaVersion: 1, dormantThresholdChapters: 5, items: [] };
+        const items = Array.isArray(ledger.items) ? ledger.items : [];
+        if (body.action === 'resolve' && body.id) {
+          const item = items.find((i) => i.id === body.id);
+          if (!item) { json(404, { error: '未找到该伏笔' }); return true; }
+          item.status = item.status === 'resolved' ? 'open' : 'resolved';
+        } else if (body.action === 'delete' && body.id) {
+          const idx = items.findIndex((i) => i.id === body.id);
+          if (idx === -1) { json(404, { error: '未找到该伏笔' }); return true; }
+          items.splice(idx, 1);
+        } else {
+          const title = String(body.title ?? '').trim();
+          if (!title) { json(400, { error: '伏笔标题不能为空' }); return true; }
+          const planted = Number(body.plantedChapter || 1);
+          items.unshift({
+            id: `fs_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+            title: title.slice(0, 120),
+            plantedChapter: planted,
+            lastMentionedChapter: planted,
+            expectedResolveChapter: body.expectedResolveChapter ? Number(body.expectedResolveChapter) : null,
+            status: 'open',
+            notes: String(body.notes ?? '').trim().slice(0, 400),
+          });
+        }
+        ledger.items = items;
+        await writeJsonAtomic(ledgerPath, ledger);
+        await broadcast();
+        json(200, ledger);
+        return true;
+      }
+    }
+
+    // 5.5 硬数字与规则表（统一叫法 & 禁用别名可视化维护）
+    const hardMatch = pathname.match(/^\/api\/studio\/projects\/([a-f\d]{20})\/hard-rules$/);
+    if (hardMatch) {
+      const resolved = await resolveProjectDir(catalog, hardMatch[1]);
+      if (!resolved) { json(404, { error: '作品不存在' }); return true; }
+      const hrPath = path.join(resolved.projectDir, '06-硬数字与规则表.json');
+      if (req.method === 'GET') {
+        const data = (await fileExists(hrPath))
+          ? await readJson(hrPath)
+          : { schemaVersion: 1, canonicalTerms: [], exitedCharacters: [] };
+        json(200, data);
+        return true;
+      }
+      if (req.method === 'POST') {
+        const body = JSON.parse(await readBody(req, 16 * 1024));
+        const data = (await fileExists(hrPath))
+          ? await readJson(hrPath)
+          : { schemaVersion: 1, canonicalTerms: [], exitedCharacters: [] };
+        const terms = Array.isArray(data.canonicalTerms) ? data.canonicalTerms : [];
+        if (body.action === 'delete-term' && body.canonical) {
+          const idx = terms.findIndex((t) => t.canonical === body.canonical);
+          if (idx !== -1) terms.splice(idx, 1);
+        } else {
+          const canonical = String(body.canonical ?? '').trim();
+          const aliases = String(body.forbiddenAliases ?? '')
+            .split(/[,，、;\s]+/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+          if (!canonical || aliases.length === 0) {
+            json(400, { error: '请填写规范词和至少一个禁用别名' });
+            return true;
+          }
+          const existing = terms.find((t) => t.canonical === canonical);
+          if (existing) {
+            existing.forbiddenAliases = [...new Set([...(existing.forbiddenAliases || []), ...aliases])];
+          } else {
+            terms.push({ canonical, forbiddenAliases: aliases });
+          }
+        }
+        data.canonicalTerms = terms;
+        await writeJsonAtomic(hrPath, data);
+        await broadcast();
+        json(200, data);
+        return true;
+      }
+    }
+
+    // 6. LLM Wiki 列表与单页预览
+    const wikiMatch = pathname.match(/^\/api\/studio\/projects\/([a-f\d]{20})\/wiki$/);
+    if (wikiMatch && req.method === 'GET') {
+      const resolved = await resolveProjectDir(catalog, wikiMatch[1]);
+      if (!resolved) { json(404, { error: '作品不存在' }); return true; }
+      const reqPath = url.searchParams.get('path');
+      if (reqPath) {
+        const normalizedRel = normalizeNewlines(reqPath).replace(/^\/+/, '');
+        if (!normalizedRel.startsWith('wiki/') || !normalizedRel.endsWith('.md')) {
+          json(403, { error: '仅允许读取 wiki/ 目录下的 Markdown 文件' });
+          return true;
+        }
+        const safe = assertInside(path.join(resolved.projectDir, 'wiki'), path.join(resolved.projectDir, normalizedRel));
+        if (!(await fileExists(safe))) { json(404, { error: 'Wiki 页面不存在' }); return true; }
+        json(200, { path: normalizedRel, text: await fs.readFile(safe, 'utf8') });
+        return true;
+      }
+      json(200, { files: await listWikiFiles(resolved.projectDir) });
+      return true;
+    }
+
+    // 7. 一键导出番茄发布版 .txt
+    const expMatch = pathname.match(/^\/api\/studio\/projects\/([a-f\d]{20})\/export\/fanqie$/);
+    if (expMatch && req.method === 'GET') {
+      const resolved = await resolveProjectDir(catalog, expMatch[1]);
+      if (!resolved) { json(404, { error: '作品不存在' }); return true; }
+      const onlyFinalized = url.searchParams.get('onlyFinalized') === '1';
+      const chapterParam = url.searchParams.get('chapter');
+      const minSplit = Number(url.searchParams.get('minSplit') || 42);
+      const chunks = [];
+      if (chapterParam) {
+        const loaded = await readChapterText(resolved.projectDir, Number(chapterParam));
+        if (!loaded) { json(404, { error: `未找到第 ${chapterParam} 章正文` }); return true; }
+        const title = loaded.entry.title ? `第${chapterParam}章 ${loaded.entry.title}` : `第${chapterParam}章`;
+        chunks.push(`${title}\n\n${formatForFanqie(loaded.text, { minSplitLength: minSplit }).trim()}`);
+      } else {
+        const planPath = path.join(resolved.projectDir, '02-写作计划.json');
+        const plan = (await fileExists(planPath)) ? await readJson(planPath) : { chapters: [] };
+        const chapters = [...(plan.chapters ?? [])].sort(
+          (a, b) => Number(a.number ?? a.chapterNumber) - Number(b.number ?? b.chapterNumber),
+        );
+        for (const ch of chapters) {
+          if (onlyFinalized && ch.status !== 'finalized' && ch.status !== 'completed') continue;
+          if (!ch.filePath) continue;
+          const chPath = assertInside(resolved.projectDir, await resolveChapterPath(resolved.projectDir, ch));
+          if (!(await fileExists(chPath))) continue;
+          const raw = await fs.readFile(chPath, 'utf8');
+          const num = Number(ch.number ?? ch.chapterNumber);
+          const title = ch.title ? `第${num}章 ${ch.title}` : `第${num}章`;
+          chunks.push(`${title}\n\n${formatForFanqie(raw, { minSplitLength: minSplit }).trim()}`);
+        }
+      }
+      const txt = `${chunks.join('\n\n\n')}\n`;
+      const baseName = `${resolved.project.title || 'novel'}${chapterParam ? `-ch${padChapter(chapterParam)}` : ''}-fanqie.txt`;
+      res.writeHead(200, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(baseName)}`,
+      });
+      res.end(txt);
+      return true;
+    }
+
+    json(404, { error: '未知的 Studio 接口' });
+    return true;
+  } catch (error) {
+    json(error.status || 500, { error: error.message || 'Studio 接口执行失败' });
+    return true;
+  }
+}

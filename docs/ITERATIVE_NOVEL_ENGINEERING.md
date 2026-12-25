@@ -33,10 +33,11 @@
    - 按 `chinese-novelist` 的 `chapter-checklist.md`（阶段 A–D）写出本章正文；
    - 遵守本书文风配比、情感铁律与 **严格一句一段 + 对话独立成行**；
    - 写完立即确认：本章必现事件是否落地、有没有越界剧透、人物口吻有没有串台。
-3. **自动门禁检查（CI Verify）**
-   - `npm run check:wordcount -- "<chapter.md>" 4000`
+3. **自动门禁与接缝检查（CI Verify & Seam Review）**
+   - `npm run check:wordcount -- "<chapter.md>" <minWords>`（推荐网文黄金标准 `2000`，大章可用 `4000`）
    - `npm run check:prose -- "<chapter.md>" --hard-rules "06-硬数字与规则表.json" --chapter <N> --max-para-chars 80 --max-para-sentences 1 --strict-dialogue-line`
    - `npm run check:foreshadow -- "04-伏笔账本.json" --chapter <N>`
+   - `npm run check:seam -- "books/<书名>" <N> --paragraphs 3`（第 2 章起必跑，逐条自答 4 问）
 4. **修复直至全绿（Fix Loop）**
    - 若字数不足、出现 critical/high 告警、AI 套话、多句黏连、禁用别名或数字自相矛盾，**原地修复后复检**；
    - 严禁把“没修干净的稿子”直接推进下一章。
@@ -44,8 +45,8 @@
    - **仅在章节确定定稿后**（草稿绝不 Ingest！）执行：
      - 更新 `02-写作计划.json`（`wordCount`、`wordCountPass`、`content_hash`、`status: "finalized"`）；
      - 回填 `99-章节摘要.md`（300–500 字，含事实、误解/已知边界、物品/伤势/未了事项）；
-     - 更新 `04-伏笔账本.json`、`05-角色状态时间线.json`、`06-硬数字与规则表.json`；
-     - 调用 `karpathy-llm-wiki` **`Ingest`** 更新对应 `wiki/` 页面、`wiki/index.md` 与 `wiki/log.md`（记录本章章号）。
+     - 更新 `04-伏笔账本.json`（有实质推进的长线伏笔也要同步刷新 `lastMentionedChapter`）、`05-角色状态时间线.json`、`06-硬数字与规则表.json`；
+     - 调用 `karpathy-llm-wiki` **`Ingest`** 更新对应 `wiki/` 页面、`wiki/index.md` 与 `wiki/log.md`（**严格一章一行，严禁合并写成 `第27–28章`**）。
    - 跑 `npm run check:settlement -- "books/<书名>" <N>` 确认物理结账通过。
 6. **定期重构与人工拍板（Arc & Volume Gates）**
    - **每 10 章**：生成 `summaries/arc-XXX.md` + 跑 `npm run lint:wiki` + 浏览器抽检；
@@ -62,7 +63,7 @@
 - **三态语态锚点（3-Voice Anchors）**：`03-文风基准.md` 保留「日常搞怪 / 温情落刀 / 极静爆燃」3 段真实短锚（合计 ≤ 1800 字），防 300 章文风退化；
 - **反套路与里程碑验收**：每 10–14 章折叠 `summaries/arc-XXX.md` 并做反套路 3 问巡检；每 50 章折叠 `summaries/vol-XX.md` 并暂停交由作者按北极星 3 问拍板。
 
-直接对话触发示例：
+直接对话触发示例与完整避坑手册见 [PROMPTS_AND_PLAYBOOK.md](./PROMPTS_AND_PLAYBOOK.md)：
 ```text
 用 novel-ci-runner 推进 books/<书名> 的下一弧（第 15～25 章）
 ```

@@ -60,9 +60,10 @@ description: |
    - **铁律：未定稿草稿禁止执行 Wiki `Ingest`！**
    - 更新 `02-写作计划.json`（`status: "finalized"`、`wordCount`、`wordCountPass`、`content_hash`、`sceneTime`、`openingBridge`）；
    - 回填 `99-章节摘要.md`（写清事件、后果、已知/未知边界、金钱道具变化）；
-   - 更新 `04-伏笔账本.json`（推进过的条目刷新 `lastMentionedChapter`，已完成的 `revealPlan` 台阶标 `done: true`）；
-   - 更新 `05-角色状态时间线.json`（含 `sceneTime`）与 `06-硬数字与规则表.json`（有新规则/新统一词时）；
-   - 执行 `karpathy-llm-wiki` **`Ingest`**：更新相关实体页、`wiki/index.md`、`wiki/log.md`（日志写明章号 `第N章`）。
+   - 更新 `04-伏笔账本.json`（推进过的条目刷新 `lastMentionedChapter`，含非 `revealPlan` 节点但正文有实质推进的长线伏笔；已完成的 `revealPlan` 台阶标 `done: true`）；
+   - 更新 `05-角色状态时间线.json`（含 `sceneTime` 与最新灵石/道具余额）与 `06-硬数字与规则表.json`（有新规则/新统一词时）；
+   - 执行 `karpathy-llm-wiki` **`Ingest`**：更新相关实体页、`wiki/index.md`、`wiki/log.md`（**严格一章一行写明 `第N章`，严禁合并写成 `第27–28章`**，否则 `check:settlement` 会漏检）。
+   - **人工盲区快扫（正则脚本抓不到的 5 项）**：① 相对时间算术（“前天/昨天/后天”对照 `sceneTime` 做减法）；② 角色外貌与物品物理位置（如伤耳左右、法宝暂放处）；③ 金额与消耗品逐笔流水；④ 英文错字/错别字/meta 括号（如 `（第20天）` 或草稿残句）；⑤ `check:prose` 报告的禁用别名与自报数字。
    - 跑物理门禁确认结账完整：
      ```bash
      npm run check:settlement -- "books/<书名>" <N>

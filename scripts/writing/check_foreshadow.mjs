@@ -6,6 +6,7 @@ export function checkForeshadowLedger(ledger, currentChapter, defaultDormantLimi
   const dormantLimit = Number(ledger?.dormantThresholdChapters ?? defaultDormantLimit);
   const items = Array.isArray(ledger?.items) ? ledger.items : [];
   const findings = [];
+  const upcomingReveals = [];
   const stats = {
     total: items.length,
     open: 0,
@@ -13,6 +14,7 @@ export function checkForeshadowLedger(ledger, currentChapter, defaultDormantLimi
     overdue: 0,
     dormant: 0,
     dueNow: 0,
+    revealDue: 0,
   };
 
   for (const item of items) {
@@ -65,7 +67,29 @@ export function checkForeshadowLedger(ledger, currentChapter, defaultDormantLimi
         message: `伏笔「${item.title}」已连续 ${currentChapter - lastTouched} 章未推进（阈值 ${dormantLimit} 章）。`,
       });
     }
+
+    const revealPlan = Array.isArray(item.revealPlan) ? item.revealPlan : [];
+    for (const step of revealPlan) {
+      if (step?.done) continue;
+      const stepCh = Number(step?.chapter);
+      if (!Number.isFinite(stepCh)) continue;
+      // 提前 2 章至逾期 1 章内提示暴露台阶，避免到回收章才生硬硬塞
+      if (stepCh >= currentChapter - 1 && stepCh <= currentChapter + 2) {
+        const isNow = stepCh <= currentChapter;
+        if (isNow) stats.revealDue += 1;
+        upcomingReveals.push({
+          id: item.id,
+          title: item.title,
+          targetChapter: stepCh,
+          stage: step.stage ?? '推进',
+          hint: step.hint ?? '',
+          urgency: stepCh < currentChapter ? 'missed' : (stepCh === currentChapter ? 'now' : 'upcoming'),
+        });
+      }
+    }
   }
+
+  upcomingReveals.sort((a, b) => a.targetChapter - b.targetChapter || a.id.localeCompare(b.id));
 
   return {
     currentChapter,
@@ -73,6 +97,7 @@ export function checkForeshadowLedger(ledger, currentChapter, defaultDormantLimi
     stats,
     passed: stats.overdue === 0,
     findings,
+    upcomingReveals,
   };
 }
 
@@ -98,9 +123,12 @@ async function main() {
     if (flags.json) {
       console.log(JSON.stringify(report, null, 2));
     } else {
-      console.log(`第 ${report.currentChapter} 章伏笔体检 | 活跃=${report.stats.open} 逾期=${report.stats.overdue} 当章到期=${report.stats.dueNow} 沉寂=${report.stats.dormant}`);
+      console.log(`第 ${report.currentChapter} 章伏笔体检 | 活跃=${report.stats.open} 逾期=${report.stats.overdue} 当章到期=${report.stats.dueNow} 沉寂=${report.stats.dormant} 台阶提示=${report.upcomingReveals.length}`);
       for (const f of report.findings) {
         console.log(`- [${f.severity}] ${f.message}`);
+      }
+      for (const r of report.upcomingReveals) {
+        console.log(`- [reveal:${r.urgency}] 第 ${r.targetChapter} 章「${r.title}」(${r.stage})：${r.hint}`);
       }
     }
     process.exit(report.passed ? 0 : 1);

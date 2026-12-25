@@ -1,0 +1,140 @@
+---
+name: novel-ci-runner
+description: |
+  按“像写代码一样写长篇”的 TDD/CI 迭代闭环推进中文长篇小说（100～1000 章）。
+  触发时机：用户说“用 novel-ci-runner 推进”“继续写下一章/下一弧/第 N 卷”“按 CI 闭环写小说”“做弧折叠体检”“做卷末验收”“维护伏笔暴露阶梯或三态语态锚”时使用。
+---
+
+# Novel CI Runner — 迭代式长篇小说推进技能
+
+本技能沉淀自真实长篇实战验证，目标是：**小步编写、自动化校验、接缝专审、伏笔阶梯自然暴露、三态语态锚定、每 10 章弧折叠反套路、每 50 章卷末人类验收**。
+
+> 与内置 Skill 协作关系：
+> - 开书/文风/逐章清单细节参考 `.agents/skills/chinese-novelist/`；
+> - 记忆库 `Query / Ingest / Lint` 参考 `.agents/skills/karpathy-llm-wiki/`；
+> - **长篇（≥ 30 章）推进顺序与门禁一律以本技能 + 项目根目录 `AGENTS.md` 为准**，覆盖 `chinese-novelist` 原版“一口气不确认写完全书”指令。
+
+---
+
+## 一、单章 6 步原子闭环（缺一步不准开下一章）
+
+写第 `N` 章时严格执行：
+
+1. **Load Spec（回读契约）**
+   ```bash
+   npm run context:pack -- "books/<书名>" <N> --query "<本章核心人物与地点>"
+   ```
+   必看 5 样：
+   - `coreContract`（≤ 300 字北极星契约，永不折叠）；
+   - `seamContract`（`previousSceneTime`、`targetSceneTime`、`openingBridge`）；
+   - `upcomingRevealBeats` 与 `foreshadowAlerts`（本章该轻点/推进/回收哪条伏笔台阶）；
+   - `characterHardFacts`（仅 `< N` 章已确立事实，严禁剧透）；
+   - `voiceAnchors`（强制置尾：三态语态锚点 + 上章末尾原文）。
+   需要深查旧设定时，顺 `wiki/index.md` 链接执行 `Query`。
+
+2. **Implement（编写正文）**
+   - 推荐篇幅：**2000–3000 净字/章**（以本书 `book.json` 为准），绝不靠空泛形容词注水。
+   - **默认排版铁律**（当 `singleSentenceParagraph: true`）：**严格一句一段 + 对话独立成行**（引号内对白不与旁白混排）。
+   - **开头必须兑现 `openingBridge`**，先把上章末的悬念、情绪或时间推进自然接住，再进入本章爽点或冲突。
+
+3. **CI Verify（语法与硬规则门禁）**
+   ```bash
+   npm run check:wordcount -- "books/<书名>/<章节文件>.md" <minWords> --json
+   npm run check:prose -- "books/<书名>/<章节文件>.md" --hard-rules "books/<书名>/06-硬数字与规则表.json" --chapter <N> --max-para-chars 80 --max-para-sentences 1 --strict-dialogue-line
+   npm run check:foreshadow -- "books/<书名>/04-伏笔账本.json" --chapter <N>
+   ```
+   **修复直至全绿**：`wordcount` 达标，且 `check:prose` 目标 **`critical=0 high=0 medium=0 low=0`**。
+
+4. **Seam Review（跨章接缝审查 — 等价于 PR Diff Review）**
+   ```bash
+   npm run check:seam -- "books/<书名>" <N> --paragraphs 4
+   ```
+   对照卡片逐条自答 **必答 4 问**：
+   1. 时辰 / 天气 / 天数是否连续（严防“雪夜变白天”“前天/昨天算错”）？
+   2. 地点 / 站位 / 伤势 / 道具与金额是否延续上章末尾（算清每笔钱与消耗品）？
+   3. 上章末尾抛出的悬念、秘密或情绪张力，本章前 3–5 段是否已自然接住或交代消化？
+   4. 开头是否被 `mustInclude` / 搞笑桥段带偏硬切？
+   发现任意一条不对，**当场改稿并重跑步骤 3**。
+
+5. **Atomic Commit & Ingest（原子结账入正史）**
+   - **铁律：未定稿草稿禁止执行 Wiki `Ingest`！**
+   - 更新 `02-写作计划.json`（`status: "finalized"`、`wordCount`、`wordCountPass`、`content_hash`、`sceneTime`、`openingBridge`）；
+   - 回填 `99-章节摘要.md`（写清事件、后果、已知/未知边界、金钱道具变化）；
+   - 更新 `04-伏笔账本.json`（推进过的条目刷新 `lastMentionedChapter`，已完成的 `revealPlan` 台阶标 `done: true`）；
+   - 更新 `05-角色状态时间线.json`（含 `sceneTime`）与 `06-硬数字与规则表.json`（有新规则/新统一词时）；
+   - 执行 `karpathy-llm-wiki` **`Ingest`**：更新相关实体页、`wiki/index.md`、`wiki/log.md`（日志写明章号 `第N章`）。
+   - 跑物理门禁确认结账完整：
+     ```bash
+     npm run check:settlement -- "books/<书名>" <N>
+     ```
+
+6. **Protect Human Edits（并发与锁定保护）**
+   - 修改任何已有章节前，必须通过 `write_guard.mjs` 检查 `locked` 与 `content_hash`；已锁定章节禁止覆盖。
+
+---
+
+## 二、伏笔暴露阶梯规范（`revealPlan`）
+
+在 `04-伏笔账本.json` 中，核心主线伏笔除 `plantedChapter` / `lastMentionedChapter` / `expectedResolveChapter` 外，应维护 **`revealPlan`**（3～5 个渐进台阶）：
+
+```json
+{
+  "id": "fs_02",
+  "title": "示例主线伏笔",
+  "plantedChapter": 5,
+  "lastMentionedChapter": 5,
+  "expectedResolveChapter": 130,
+  "status": "open",
+  "revealPlan": [
+    { "chapter": 20, "stage": "疑云", "hint": "不经意露出反常细节", "done": false },
+    { "chapter": 68, "stage": "半揭", "hint": "旧人试探引出半截真相", "done": false },
+    { "chapter": 130, "stage": "引爆", "hint": "当众对质完成回收并付出代价", "done": false }
+  ]
+}
+```
+
+- `check:foreshadow` 与 `context:pack` 会自动在目标章 **前 2 章 ～ 后 1 章** 弹出 `[reveal:upcoming/now/missed]` 提醒，避免伏笔临到结尾才硬塞。
+- 台阶完成后在结账时将 `done` 置为 `true` 并刷新 `lastMentionedChapter`。
+
+---
+
+## 三、三态语态锚点（防 300 章文风退化）
+
+`03-文风基准.md` 的 `## 校准段落` 不能只贴开头一段，建议保留 **3 个短锚段（合计 ≤ 1800 字）**：
+1. **日常/搞怪语态**：展示本书核心幽默感、人物嘴炮节奏与对话密度；
+2. **温情/落刀语态**：展示不煽情、靠动作与细节戳心窝的克制写法；
+3. **高燃/极静语态**：展示高潮前收起玩闹、短句冷狠、意象炸裂的爆发写法。
+
+---
+
+## 四、每 10–14 章：弧折叠 + 反套路巡检
+
+完成一个剧情弧（约 10–14 章）后必做：
+1. 生成 `summaries/arc-XXX.md`（约 600–1000 字，含主线进展、硬状态余额/伤势/道具、未收核心伏笔）；
+2. 跑全量体检：
+   ```bash
+   npm run check:settlement -- "books/<书名>" --all-finalized
+   npm run lint:wiki -- "books/<书名>"
+   npm run check:foreshadow -- "books/<书名>/04-伏笔账本.json" --chapter <当前章>
+   npm run check:seam -- "books/<书名>" --all --paragraphs 2
+   ```
+3. **反套路自查（3 问）**：
+   - 近 10 章是否连续重复同一个冲突模板（例如“砸门 → 打脸 → 咳血”）？
+   - 主角与配角是否各干各的事、各有成长，而非围着单一道具打转？
+   - 是否有 `dormant` 沉寂伏笔或 `missed` 错过的 `revealPlan` 台阶需要在下一弧补位？
+
+---
+
+## 五、每 50 章（每卷）：卷末封存 + 人类 Check 闸门
+
+每卷收官时 **暂停自动推进，交由作者拍板**：
+1. 生成 `summaries/vol-XX.md`（1000–1500 字）；
+2. 对照 `coreContract` 做 **北极星三问**：
+   - 本卷结束时，主角离终局大问题更近了还是跑偏了？
+   - 本卷新增的支线有没有喧宾夺主、拖垮主线？
+   - 本卷有没有违背金手指铁律/代价或初始世界观？
+3. 导出本卷发布版预览：
+   ```bash
+   npm run export:fanqie -- "books/<书名>" "./dist/vol-XX.txt" --only-finalized
+   ```
+4. 汇报本卷字数、质检/Lint/伏笔结果与下卷开局规划；**等作者确认后再启动下一卷**。

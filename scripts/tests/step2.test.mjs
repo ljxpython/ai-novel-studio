@@ -183,6 +183,33 @@ test('check_foreshadow: detects overdue, due_now, and dormant clues while ignori
   assert.equal(report.stats.overdue, 1);
   assert.equal(report.stats.dueNow, 1);
   assert.equal(report.stats.dormant, 1);
+
+  const revealLedger = {
+    dormantThresholdChapters: 8,
+    items: [
+      {
+        id: 'r1',
+        title: '背刺旧伤',
+        plantedChapter: 5,
+        lastMentionedChapter: 15,
+        expectedResolveChapter: 130,
+        status: 'open',
+        revealPlan: [
+          { chapter: 5, stage: '暗埋', hint: '已完成', done: true },
+          { chapter: 16, stage: 'missed', hint: '漏掉的一步', done: false },
+          { chapter: 17, stage: '疑云', hint: '瞥见剑痕', done: false },
+          { chapter: 19, stage: '未来预告', hint: '即将推进', done: false },
+          { chapter: 30, stage: '太远', hint: '暂不提示', done: false },
+        ],
+      },
+    ],
+  };
+  const revealReport = checkForeshadowLedger(revealLedger, 17);
+  assert.equal(revealReport.stats.revealDue, 2);
+  assert.deepEqual(
+    revealReport.upcomingReveals.map((r) => `${r.targetChapter}:${r.urgency}`),
+    ['16:missed', '17:now', '19:upcoming'],
+  );
 });
 
 test('context_pack: enforces temporal fence (maxChapter < N) and puts voice anchors at the end', async () => {

@@ -53,11 +53,19 @@
 
 ---
 
-## 三、未来演进：沉淀为独立 Skill
+## 三、已沉淀为独立 Skill：`novel-ci-runner`
 
-当本套闭环在真实 300 章项目中跑通验证后，可将其抽离为项目级标准 Skill（例如 `.agents/skills/novel-ci-runner/SKILL.md`）：
-- 内置一键推进指令（“推进下一章并完成 CI 门禁与结账”“执行第 N 弧折叠与体检”“生成第 V 卷验收报告”）；
-- 将 `context:pack → 撰写 → check:* → Ingest → check:settlement` 固化成可复用工作流，任何支持 Skills 的终端 AI（Antigravity、Claude Code、Codex）打开即用。
+本套经真实长篇验证的闭环已封装为项目级标准 Skill：[`.agents/skills/novel-ci-runner/SKILL.md`](../.agents/skills/novel-ci-runner/SKILL.md)，任意支持 Skills 的终端 AI（Antigravity、Claude Code、Codex）打开本项目即可复用：
+
+- **单章 6 步闭环**：`context:pack` → 撰写（严格一句一段）→ `check:wordcount/prose/foreshadow` → `check:seam` 4 问接缝审查 → 原子结账与 Wiki `Ingest` → `check:settlement`；
+- **伏笔暴露阶梯（`revealPlan`）**：`check:foreshadow` 与 `context:pack` 在目标章前 2 章 ～ 后 1 章自动提示 `upcoming/now/missed` 台阶，防主线伏笔临时硬塞；
+- **三态语态锚点（3-Voice Anchors）**：`03-文风基准.md` 保留「日常搞怪 / 温情落刀 / 极静爆燃」3 段真实短锚（合计 ≤ 1800 字），防 300 章文风退化；
+- **反套路与里程碑验收**：每 10–14 章折叠 `summaries/arc-XXX.md` 并做反套路 3 问巡检；每 50 章折叠 `summaries/vol-XX.md` 并暂停交由作者按北极星 3 问拍板。
+
+直接对话触发示例：
+```text
+用 novel-ci-runner 推进 books/<书名> 的下一弧（第 15～25 章）
+```
 
 ---
 

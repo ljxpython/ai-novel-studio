@@ -11,6 +11,8 @@
 - **LLM Wiki 编译式记忆底座（MIT）**：`.agents/skills/karpathy-llm-wiki/`
   - 负责 `raw/`（不可变输入）→ `wiki/`（互联 Markdown 实体页 + `index.md` + `log.md`）的 `Ingest / Query / Lint` 三操作。
   - 证据校验脚本：`npm run check:evidence`。
+- **迭代式长篇推进技能**：`.agents/skills/novel-ci-runner/`
+  - 封装经实战验证的单章 6 步 TDD/CI 闭环、`revealPlan` 伏笔暴露阶梯、三态语态锚点、10 章弧折叠反套路巡检与 50 章卷末人类验收流程。
 - **方案与路线图**：`docs/PLAN.md`（当前已完成 **Step 1 底座落地**；Step 2~4 见计划文档）。
 - **长篇工程化方法论**：`docs/ITERATIVE_NOVEL_ENGINEERING.md`（像写代码一样 TDD/CI 推进长篇小说）；
 - **作品集合目录**：`books/<书名>/`（纯文本 Markdown / JSON，Git 友好）。

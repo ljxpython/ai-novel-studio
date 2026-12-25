@@ -122,7 +122,7 @@ export function sliceCharacterTimelineBefore(timeline, targetChapter, characterF
   return latest;
 }
 
-function extractCalibrationExcerpt(styleMarkdown, maxChars = 1000) {
+function extractCalibrationExcerpt(styleMarkdown, maxChars = 1800) {
   if (!styleMarkdown) return '';
   const normalized = normalizeNewlines(styleMarkdown);
   const marker = normalized.indexOf('校准段落');
@@ -188,7 +188,9 @@ export async function buildContextPack(bookDir, targetChapter, options = {}) {
 
   const foreshadowPath = path.join(bookDir, '04-伏笔账本.json');
   const foreshadowLedger = (await fileExists(foreshadowPath)) ? await readJson(foreshadowPath) : null;
-  const foreshadowAlerts = foreshadowLedger ? checkForeshadowLedger(foreshadowLedger, targetChapter).findings : [];
+  const foreshadowReport = foreshadowLedger ? checkForeshadowLedger(foreshadowLedger, targetChapter) : null;
+  const foreshadowAlerts = foreshadowReport ? foreshadowReport.findings : [];
+  const upcomingRevealBeats = foreshadowReport ? foreshadowReport.upcomingReveals : [];
 
   const hardRulesPath = path.join(bookDir, '06-硬数字与规则表.json');
   const hardRules = (await fileExists(hardRulesPath)) ? await readJson(hardRulesPath) : null;
@@ -266,6 +268,7 @@ export async function buildContextPack(bookDir, targetChapter, options = {}) {
     chapterPlan: chapterEntry,
     characterHardFacts,
     foreshadowAlerts,
+    upcomingRevealBeats,
     hardRules,
     wikiIndexExcerpt: wikiIndex ? wikiIndex.slice(0, 1500).trim() : '',
     volumeSummaries,

@@ -61,7 +61,7 @@
 - **单章 6 步闭环**：`context:pack` → 撰写（严格一句一段）→ `check:wordcount/prose/foreshadow` → `check:seam` 4 问接缝审查 → 原子结账与 Wiki `Ingest` → `check:settlement`；
 - **伏笔暴露阶梯（`revealPlan`）**：`check:foreshadow` 与 `context:pack` 在目标章前 2 章 ～ 后 1 章自动提示 `upcoming/now/missed` 台阶，防主线伏笔临时硬塞；
 - **三态语态锚点（3-Voice Anchors）**：`03-文风基准.md` 保留「日常搞怪 / 温情落刀 / 极静爆燃」3 段真实短锚（合计 ≤ 1800 字），防 300 章文风退化；
-- **反套路与里程碑验收**：每 10–14 章折叠 `summaries/arc-XXX.md` 并做反套路 3 问巡检；每 50 章折叠 `summaries/vol-XX.md` 并暂停交由作者按北极星 3 问拍板。
+- **反套路、梗冷却与里程碑验收**：遵循「四层混合法」（全书契约 → 卷前筹备 → 弧内滚动 → 单章现长）；每 10–14 章折叠 `summaries/arc-XXX.md` 并做反套路与梗冷却 4 问巡检；每 50 章卷末验收后、开下一卷前必走 **卷前筹备闸门**（`summaries/vol-0X-prep.md`，含新包袱池、冷却清单与遗留活线索清点）。
 
 直接对话触发示例与完整避坑手册见 [PROMPTS_AND_PLAYBOOK.md](./PROMPTS_AND_PLAYBOOK.md)：
 ```text

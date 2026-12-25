@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { fileExists, readJson, sha256, writeJsonAtomic } from './lib/common.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileExists, parseArgs, readJson, sha256, writeJsonAtomic } from './lib/common.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const STYLE_TEMPLATES_PATH = path.join(REPO_ROOT, 'assets/styles/templates.json');
@@ -140,6 +140,7 @@ export async function createBookProject(workspace, options = {}) {
   const goldenFinger = String(options.goldenFinger ?? '').trim();
   const references = String(options.references ?? style.referenceNotes ?? '').trim();
   const premise = String(options.premise ?? '').trim();
+  const coreContract = String(options.coreContract ?? '').trim().slice(0, 300);
   const includeSample = Boolean(options.includeSample);
   const now = new Date().toISOString();
 
@@ -168,6 +169,7 @@ export async function createBookProject(workspace, options = {}) {
     goldenFinger,
     references,
     premise,
+    coreContract,
     createdAt: now,
     updatedAt: now,
   });
@@ -183,8 +185,8 @@ export async function createBookProject(workspace, options = {}) {
   await fs.writeFile(
     path.join(targetDir, '01-大纲.md'),
     includeSample
-      ? `# 大纲与设定词典\n\n## 故事前提\n${premise || '主角在被裁员当晚拿到能提前看见 24 小时异常新闻的旧终端，以信息差破局逆袭。'}\n\n## 章节规划\n\n### 第 1 章：雨夜异变\n- 核心事件：被抢功裁员，旧终端零点重启刷出三条异常热搜。\n- 悬念钩子：第一条热搜指向明早的旧货街。\n\n### 第 2 章：第一桶金\n- 核心事件：主角提前布局捡漏，打脸势利前任与上司。\n- 悬念钩子：赵宇背后的资本浮出水面。\n`
-      : `# 大纲与设定词典\n\n- 题材：${genre}${subGenre ? ` · ${subGenre}` : ''}\n- 目标读者：${audience} | 叙事视角：${pov} | 目标平台：${platform}\n\n## 故事前提\n${premise || '待补充核心创意与卖点。'}\n\n## 金手指与核心规则\n- ${goldenFinger || '待补充'}\n\n## 设定词典\n| 名词 | 首次出现章 | 读者已知 | 计划揭示章 |\n| --- | --- | --- | --- |\n\n## 章节规划\n`,
+      ? `# 大纲与设定词典\n\n## 核心契约\n${coreContract || '主角被抢功裁员后激活能看明天热搜的旧终端；铁律是每条热搜只能提前布局一次，代价是信息变动会反噬旧账；终局揭开旧终端源头并反制幕后资本；主打干脆反杀不隔夜憋屈。'}\n\n## 故事前提\n${premise || '主角在被裁员当晚拿到能提前看见 24 小时异常新闻的旧终端，以信息差破局逆袭。'}\n\n## 章节规划\n\n### 第 1 章：雨夜异变\n- 核心事件：被抢功裁员，旧终端零点重启刷出三条异常热搜。\n- 悬念钩子：第一条热搜指向明早的旧货街。\n\n### 第 2 章：第一桶金\n- 核心事件：主角提前布局捡漏，打脸势利前任与上司。\n- 悬念钩子：赵宇背后的资本浮出水面。\n`
+      : `# 大纲与设定词典\n\n- 题材：${genre}${subGenre ? ` · ${subGenre}` : ''}\n- 目标读者：${audience} | 叙事视角：${pov} | 目标平台：${platform}\n\n## 核心契约\n${coreContract || '（≤ 300 字，永不压缩：写清主角核心动机、金手指铁律与代价、终局大问题、读者爽感承诺、绝对禁区。）'}\n\n## 故事前提\n${premise || '待补充核心创意与卖点。'}\n\n## 金手指与核心规则\n- ${goldenFinger || '待补充'}\n\n## 设定词典\n| 名词 | 首次出现章 | 读者已知 | 计划揭示章 |\n| --- | --- | --- | --- |\n\n## 章节规划\n`,
     'utf8',
   );
 
@@ -314,6 +316,11 @@ export async function createBookProject(workspace, options = {}) {
       `---\nchapter: 1\n---\n# 林澈\n\n- 身份：前数据分析师\n- 关键关联：[[赵宇]]\n- 现状：第 1 章激活旧终端，第 2 章拿下第一桶金。\n`,
       'utf8',
     );
+    await fs.writeFile(
+      path.join(targetDir, 'wiki', 'characters', '赵宇.md'),
+      `---\nchapter: 1\n---\n# 赵宇\n\n- 身份：部门总监（前期反派）\n- 关键关联：[[林澈]]\n- 现状：第 1 章抢功并逼走林澈，背后资本线待揭晓。\n`,
+      'utf8',
+    );
   }
 
   await writeJsonAtomic(path.join(targetDir, 'inbox.json'), {
@@ -388,4 +395,38 @@ export function buildLineDiff(beforeText, afterText) {
     }
   }
   return { changedLines: changed, rows };
+}
+
+async function main() {
+  const { positional, flags } = parseArgs(process.argv.slice(2));
+  const title = positional[0] || flags.title;
+  if (!title) {
+    console.error('用法：node studio_project.mjs <书名> [--workspace ./books] [--genre 都市脑洞] [--style fanqie-fast-payoff] [--audience 男频] [--pov 第三人称有限] [--platform 番茄] [--chapters 100] [--words 2000] [--premise "..."] [--sample]');
+    process.exit(2);
+  }
+  try {
+    const workspace = path.resolve(typeof flags.workspace === 'string' ? flags.workspace : path.join(REPO_ROOT, 'books'));
+    const created = await createBookProject(workspace, {
+      title,
+      genre: typeof flags.genre === 'string' ? flags.genre : undefined,
+      subGenre: typeof flags['sub-genre'] === 'string' ? flags['sub-genre'] : undefined,
+      audience: typeof flags.audience === 'string' ? flags.audience : undefined,
+      pov: typeof flags.pov === 'string' ? flags.pov : undefined,
+      platform: typeof flags.platform === 'string' ? flags.platform : undefined,
+      styleId: typeof flags.style === 'string' ? flags.style : undefined,
+      targetChapters: flags.chapters ? Number(flags.chapters) : undefined,
+      minWordsPerChapter: flags.words ? Number(flags.words) : undefined,
+      dormantThresholdChapters: flags.dormant ? Number(flags.dormant) : undefined,
+      premise: typeof flags.premise === 'string' ? flags.premise : undefined,
+      includeSample: Boolean(flags.sample),
+    });
+    console.log(JSON.stringify(created, null, 2));
+  } catch (err) {
+    console.error(err.message);
+    process.exit(1);
+  }
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  main();
 }

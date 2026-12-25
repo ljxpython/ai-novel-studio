@@ -6,6 +6,7 @@
 
 - **创作流水线底座（MIT）**：`.agents/skills/chinese-novelist/`
   - 使用前按需读取 `SKILL.md` 与 `references/flows/`、`references/guides/`。
+  - **长篇覆盖声明（最高优先级）**：当作品 `targetChapters >= 30`（或作者声明长篇）时，**强制覆盖** `.agents/skills/chinese-novelist/references/flows/phase3-writing.md` 中“全程无需确认、一口气写完全书”的规则；一律改按 `docs/LONG_FORM_120W_PROTOCOL.md` 分卷滚动推进（阶段 0 立项 → 第 1～3 章精审立桩 → 每次 10～15 章蓝图 → 每次 1～3 章写作结账 → 每 10 章弧折叠体检 → 每 30～50 章卷末三问封存）。
   - 书房工作台：`npm run workbench:detach`（启动时指向 `./books`，默认端口 `5112`，已运行会自动复用）。
 - **LLM Wiki 编译式记忆底座（MIT）**：`.agents/skills/karpathy-llm-wiki/`
   - 负责 `raw/`（不可变输入）→ `wiki/`（互联 Markdown 实体页 + `index.md` + `log.md`）的 `Ingest / Query / Lint` 三操作。
@@ -27,19 +28,22 @@
 写每章前与定稿后必须执行：
 
 1. **动笔前（Query）**：
+   - 运行 `npm run context:pack -- "books/<书名>" <N>`（会自动带上 `coreContract` 核心契约、分层卷/弧摘要、近 5 章细摘要、`< N` 角色硬事实、伏笔告警、硬规则与语态锚点）；
    - 读 `02-写作计划.json` 与 `01-大纲.md` 对应章节；
    - 读 `wiki/index.md` 并顺链接精准下钻出场角色、势力、地点、规则页（**只读 `< N` 章已确立事实，禁止剧透**）；
-   - 读 `04-伏笔账本.json` / `05-角色状态时间线.json` / `06-硬数字与规则表.json`（若存在）；
    - 最后读 **「上一章末尾 600–800 字原文 + `03-文风基准.md` 校准段」** 锚定语态。
 2. **写后校验**：
    - 跑 `npm run check:wordcount` 验证字数；
-   - 排查 AI 禁用词、破折号/省略号、否定翻转句（「不是…而是…」）、禁用别名冲突、自报数字核对；
+   - 跑 `npm run check:prose` 排查 AI 禁用词、破折号/省略号、否定翻转句（「不是…而是…」）、禁用别名冲突、已退场角色误写、自报数字核对；
+   - 跑 `npm run check:foreshadow` 核对逾期/临期/沉寂伏笔；
    - 区分「实际已完成」与「仅做准备/口头承诺」，必要时附逐字引文证据。
-3. **定稿结账（Ingest）**：
-   - 回填 `99-章节摘要.md`（1000 章规模下每 10 章/每卷折叠到 `summaries/`）；
-   - 更新 `wiki/` 相关实体页、`index.md`、`log.md`；
-   - 更新 `02-写作计划.json` 与伏笔/角色/硬数字账本。
-4. **定期体检（Lint）**：每 10～20 章检查一次 `wiki/` 断链、孤立页、设定冲突与沉寂伏笔。
+3. **定稿结账（Ingest — 禁止在未定稿草稿上执行）**：
+   - 仅当章节确认定稿，或 `raw/` 放入新参考资料时执行 Wiki `Ingest`（**草稿未定稿禁止写入 `wiki/`，防止废案污染正史**）；
+   - 回填 `99-章节摘要.md`（每 10 章折叠 `summaries/arc-XXX.md`，每卷折叠 `summaries/vol-XX.md`）；
+   - 更新 `wiki/` 相关实体页、`index.md`、`log.md`（必须写明章号，如 `第N章`）；
+   - 更新 `02-写作计划.json`（含 `content_hash`）与伏笔/角色/硬数字账本；
+   - 跑 `npm run check:settlement -- "books/<书名>" <N>` 做物理结账门禁校验。
+4. **定期体检（Lint）**：每 10 章弧折叠时、每卷收官时、以及作者在前端发起体检任务时，跑 `npm run lint:wiki -- "books/<书名>"` 检查断链 `[[xxx]]`、未登记/孤立页面、禁用别名冲突与已退场角色状态冲突，并结合 `check:evidence` 复核关键事实。
 5. **处理前端待办收件箱（路线 1）**：当作者说“处理待办”或粘贴前端复制的指令时，优先读取目标书的 `inbox.json`（`status: "pending"`）及 `reviews/ch*.json`（`status: "open"`）；逐项通过 `write_guard.mjs` 校验锁与 hash 后执行，完成后将对应条目标记为 `done` / `resolved` 并汇报结果。
 6. **读取与回复前端异步留言（`dialogues.json`）**：当作者说“看下前端留言”或“同步对话”时，读取 `books/<书名>/dialogues.json` 中含 `status: "unread"` 消息的 `open` 话题（详见 `docs/ASYNC_DIALOGUE_AND_REMOTE.md`）；若关联 `chapterNumber` 则结合对应正文与账本一起分析讨论；达成结论后将回复追加为 `role: "agent"` 消息，并将对应用户消息更新为 `"replied"`。
 
@@ -47,6 +51,10 @@
 
 ```bash
 npm run workbench:detach   # 后台启动本地小说书房（默认 http://127.0.0.1:5112）
+npm run context:pack -- "books/<书名>" <N>       # 打包第 N 章防剧透上下文与锚点
+npm run check:settlement -- "books/<书名>" <N>   # 校验第 N 章写后结账完整性
+npm run lint:wiki -- "books/<书名>"              # 扫描 Wiki 断链、孤立页与规则冲突
+npm run test:studio        # 运行 Studio 防漂移、结账、Wiki Lint 与工作台测试
 npm run test:writing       # 运行写作校验脚本测试
 npm run test:visual        # 运行书房与机械审读测试
 npm run test:wiki          # 运行 LLM Wiki 证据校验测试

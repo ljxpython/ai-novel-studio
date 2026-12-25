@@ -14,9 +14,12 @@ import { analyzeProseQuality, verifyEvidenceQuotes } from '../writing/check_pros
 import { checkForeshadowLedger } from '../writing/check_foreshadow.mjs';
 import {
   buildContextPack,
+  parseChapterSummariesBefore,
   retrieveKnowledge,
   sliceCharacterTimelineBefore,
 } from '../writing/context_pack.mjs';
+import { checkAllFinalizedSettlements, checkChapterSettlement } from '../writing/check_settlement.mjs';
+import { lintBookWiki } from '../writing/lint_wiki.mjs';
 import { exportBookToFanqieTxt, formatForFanqie, splitSmartParagraphs } from '../export/export_fanqie.mjs';
 
 const ANTI_AI_RULES_PATH = new URL('../../assets/anti-ai/rules.json', import.meta.url);
@@ -214,6 +217,157 @@ test('context_pack: enforces temporal fence (maxChapter < N) and puts voice anch
     assert.match(pack.voiceAnchors.styleCalibration, /短句快节奏/);
     const keys = Object.keys(pack);
     assert.equal(keys[keys.length - 1], 'voiceAnchors');
+  });
+});
+
+test('context_pack: injects coreContract, layered vol/arc summaries, and temporal-fenced recent 5 summaries', async () => {
+  await withTempDir(async (dir) => {
+    await fs.mkdir(path.join(dir, 'summaries'), { recursive: true });
+    await fs.writeFile(
+      path.join(dir, '01-大纲.md'),
+      '# 大纲\n\n## 核心契约\n主角复仇不隔夜，金手指每次使用消耗记忆。\n\n## 章节规划\n',
+      'utf8',
+    );
+    await fs.writeFile(path.join(dir, 'summaries', 'vol-01.md'), '第一卷：完成破局。', 'utf8');
+    await fs.writeFile(path.join(dir, 'summaries', 'arc-001.md'), '弧1：拿下启动资金。', 'utf8');
+    const summaryText = [
+      '# 章节摘要',
+      '## 第1章 开端\n第一章内容摘要足够长。',
+      '## 第2章 转折\n第二章内容摘要足够长。',
+      '## 第3章 破局\n第三章内容摘要足够长。',
+      '## 第4章 反击\n第四章内容摘要足够长。',
+      '## 第5章 余波\n第五章内容摘要足够长。',
+      '## 第6章 未来\n第六章未来内容不能剧透。',
+      '## 第7章 目标\n第七章本身也不能读。',
+    ].join('\n\n');
+    await fs.writeFile(path.join(dir, '99-章节摘要.md'), summaryText, 'utf8');
+
+    const recent = parseChapterSummariesBefore(summaryText, 7, 5);
+    assert.deepEqual(recent.map((r) => r.chapter), [2, 3, 4, 5, 6]);
+
+    const pack = await buildContextPack(dir, 7);
+    assert.match(pack.coreContract, /金手指每次使用消耗记忆/);
+    assert.equal(pack.volumeSummaries.length, 1);
+    assert.equal(pack.arcSummaries.length, 1);
+    assert.deepEqual(pack.recentChapterSummaries.map((r) => r.chapter), [2, 3, 4, 5, 6]);
+    const keys = Object.keys(pack);
+    assert.equal(keys[keys.length - 1], 'voiceAnchors');
+  });
+});
+
+test('check_settlement: enforces wordcount, hash integrity, summary, and wiki log entry', async () => {
+  await withTempDir(async (dir) => {
+    await fs.mkdir(path.join(dir, 'wiki'), { recursive: true });
+    const chFile = '第0001章-试水.md';
+    const goodBody = `# 第1章 试水\n\n${'林澈推开门走进雨夜。'.repeat(12)}\n`;
+    await fs.writeFile(path.join(dir, chFile), goodBody, 'utf8');
+    await fs.writeFile(
+      path.join(dir, '02-写作计划.json'),
+      JSON.stringify({
+        minWordsPerChapter: 50,
+        chapters: [
+          {
+            chapterNumber: 1,
+            title: '试水',
+            status: 'finalized',
+            content_hash: sha256(goodBody),
+            filePath: chFile,
+          },
+          {
+            chapterNumber: 2,
+            title: '未结账',
+            status: 'finalized',
+            content_hash: 'bad-hash',
+            filePath: '第0002章-不存在.md',
+          },
+        ],
+      }, null, 2),
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(dir, '99-章节摘要.md'),
+      '# 章节摘要\n\n## 第1章 试水\n林澈雨夜出发，正式开启反击并留下关键线索。\n\n## 第10章 无关\n不应该误匹配第1章。\n',
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(dir, 'wiki', 'log.md'),
+      '# Wiki 变更日志\n\n- 2026-12-25 第1章 定稿 Ingest：新增林澈。\n',
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(dir, '05-角色状态时间线.json'),
+      JSON.stringify({ events: [{ chapter: 1, character: '林澈', location: '街口' }] }),
+      'utf8',
+    );
+
+    const ok = await checkChapterSettlement(dir, 1);
+    assert.equal(ok.passed, true);
+    assert.equal(ok.checks.summaryRecorded, true);
+    assert.equal(ok.checks.wikiLogUpdated, true);
+    assert.equal(ok.checks.timelineEventRecorded, true);
+
+    const bad = await checkChapterSettlement(dir, 2);
+    assert.equal(bad.passed, false);
+    const badCodes = new Set(bad.issues.map((i) => i.code));
+    assert.ok(badCodes.has('missing_chapter_file'));
+    assert.ok(badCodes.has('missing_chapter_summary'));
+    assert.ok(badCodes.has('missing_wiki_log'));
+
+    const all = await checkAllFinalizedSettlements(dir);
+    assert.equal(all.passed, false);
+    assert.equal(all.checkedCount, 2);
+
+    // 正文被静默手改但 hash 未更新 -> 必须拦截
+    await fs.writeFile(path.join(dir, chFile), `${goodBody}\n手改追加。\n`, 'utf8');
+    const drifted = await checkChapterSettlement(dir, 1);
+    assert.equal(drifted.passed, false);
+    assert.ok(drifted.issues.some((i) => i.code === 'content_hash_mismatch'));
+  });
+});
+
+test('lint_wiki: detects broken links, unindexed/orphan pages, forbidden aliases, and exited active chars', async () => {
+  await withTempDir(async (dir) => {
+    await fs.mkdir(path.join(dir, 'wiki', 'characters'), { recursive: true });
+    await fs.writeFile(
+      path.join(dir, 'wiki', 'index.md'),
+      '# 索引\n- [[林澈]]\n- [[周强]]\n',
+      'utf8',
+    );
+    await fs.writeFile(path.join(dir, 'wiki', 'log.md'), '# 日志\n- [[不存在的日志占位]]\n', 'utf8');
+    await fs.writeFile(
+      path.join(dir, 'wiki', 'characters', '林澈.md'),
+      '---\nchapter: 1\nstatus: active\n---\n# 林澈\n\n他带着袖扣去见`[[示例代码不算断链]]`。\n',
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(dir, 'wiki', 'characters', '周强.md'),
+      '---\nchapter: 1\nstatus: active\n---\n# 周强\n\n前期反派。\n',
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(dir, 'wiki', 'characters', '路人甲.md'),
+      '---\nchapter: 2\n---\n# 路人甲\n\n无人引用的孤立页。\n',
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(dir, '06-硬数字与规则表.json'),
+      JSON.stringify({
+        canonicalTerms: [{ canonical: '领带夹', forbiddenAliases: ['袖扣'] }],
+        exitedCharacters: [{ name: '周强', exitedAtChapter: 3, reason: '已入狱' }],
+      }),
+      'utf8',
+    );
+
+    const report = await lintBookWiki(dir);
+    assert.equal(report.passed, false);
+    assert.equal(report.stats.brokenLinks, 1); // 只计 log.md 那条真实断链，忽略行内代码
+    assert.equal(report.stats.unindexedPages, 1);
+    assert.equal(report.stats.orphanPages, 1);
+    assert.equal(report.stats.aliasConflicts, 1);
+    assert.equal(report.stats.exitedStatusConflicts, 1);
+    assert.ok(report.issues.some((i) => i.code === 'broken_wikilink' && i.target === '不存在的日志占位'));
+    assert.ok(report.issues.some((i) => i.code === 'forbidden_alias_conflict'));
+    assert.ok(report.issues.some((i) => i.code === 'exited_character_active'));
   });
 });
 

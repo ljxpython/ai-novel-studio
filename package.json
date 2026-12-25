@@ -10,9 +10,12 @@
   "scripts": {
     "workbench": "node .agents/skills/chinese-novelist/scripts/visual/workbench.mjs --workspace ./books",
     "workbench:detach": "node .agents/skills/chinese-novelist/scripts/visual/workbench.mjs --workspace ./books --detach",
+    "new:book": "node scripts/writing/studio_project.mjs",
     "check:wordcount": "node .agents/skills/chinese-novelist/scripts/writing/check_chapter_wordcount.mjs",
     "check:prose": "node scripts/writing/check_prose_quality.mjs",
     "check:foreshadow": "node scripts/writing/check_foreshadow.mjs",
+    "check:settlement": "node scripts/writing/check_settlement.mjs",
+    "lint:wiki": "node scripts/writing/lint_wiki.mjs",
     "check:project": "node .agents/skills/chinese-novelist/scripts/writing/validate_project.mjs",
     "check:evidence": "python3 .agents/skills/karpathy-llm-wiki/scripts/check_evidence.py",
     "guard": "node scripts/writing/write_guard.mjs",

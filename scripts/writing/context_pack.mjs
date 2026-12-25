@@ -130,7 +130,48 @@ function extractCalibrationExcerpt(styleMarkdown, maxChars = 1000) {
   return normalized.slice(marker, marker + maxChars).trim();
 }
 
+function extractCoreContract(bookMeta, outlineMarkdown, maxChars = 300) {
+  const fromBook = typeof bookMeta?.coreContract === 'string' ? bookMeta.coreContract.trim() : '';
+  if (fromBook) return fromBook.slice(0, maxChars).trim();
+  if (!outlineMarkdown) return '';
+  const normalized = normalizeNewlines(outlineMarkdown);
+  const headingMatch = normalized.match(/^##\s+核心契约[^\n]*\n/m);
+  if (!headingMatch) return '';
+  const start = headingMatch.index + headingMatch[0].length;
+  const rest = normalized.slice(start);
+  const nextHeading = rest.search(/^##\s+/m);
+  const section = (nextHeading === -1 ? rest : rest.slice(0, nextHeading)).trim();
+  return section.slice(0, maxChars).trim();
+}
+
+export function parseChapterSummariesBefore(summaryMarkdown, targetChapter, limit = 5) {
+  if (!summaryMarkdown) return [];
+  const normalized = normalizeNewlines(summaryMarkdown);
+  const headingRe = /^##\s+第\s*0*(\d+)\s*章([^\n]*)$/gm;
+  const matches = [...normalized.matchAll(headingRe)];
+  const entries = [];
+  for (let i = 0; i < matches.length; i += 1) {
+    const match = matches[i];
+    const chapter = Number(match[1]);
+    if (chapter >= Number(targetChapter)) continue;
+    const bodyStart = match.index + match[0].length;
+    const bodyEnd = i + 1 < matches.length ? matches[i + 1].index : normalized.length;
+    const body = normalized.slice(bodyStart, bodyEnd).trim();
+    entries.push({
+      chapter,
+      heading: match[0].replace(/^##\s+/, '').trim(),
+      body: body.slice(0, 600).trim(),
+    });
+  }
+  return entries.sort((a, b) => a.chapter - b.chapter).slice(-limit);
+}
+
 export async function buildContextPack(bookDir, targetChapter, options = {}) {
+  const bookPath = path.join(bookDir, 'book.json');
+  const bookMeta = (await fileExists(bookPath)) ? await readJson(bookPath) : null;
+  const outlineDoc = await readTextIfExists(path.join(bookDir, '01-大纲.md'));
+  const coreContract = extractCoreContract(bookMeta, outlineDoc, Number(options.coreContractMaxChars ?? 300));
+
   const planPath = path.join(bookDir, '02-写作计划.json');
   const plan = (await fileExists(planPath)) ? await readJson(planPath) : { chapters: [] };
   const chapters = Array.isArray(plan.chapters) ? plan.chapters : [];
@@ -172,10 +213,33 @@ export async function buildContextPack(bookDir, targetChapter, options = {}) {
     ? await retriever(queryText, { bookDir, maxChapter: Number(targetChapter), limit: 5 })
     : [];
 
-  const foldedSummaries = [];
+  const summaryDoc = await readTextIfExists(path.join(bookDir, '99-章节摘要.md'));
+  const recentChapterSummaries = parseChapterSummariesBefore(
+    summaryDoc,
+    targetChapter,
+    Number(options.recentSummaries ?? 5),
+  );
+
   const summaryDir = path.join(bookDir, 'summaries');
-  const summaryFiles = await listMarkdownFilesRecursive(summaryDir);
-  for (const file of summaryFiles.sort().slice(-3)) {
+  const summaryFiles = (await listMarkdownFilesRecursive(summaryDir)).sort();
+  const volumeSummaries = [];
+  const arcSummaries = [];
+  const foldedSummaries = [];
+  for (const file of summaryFiles) {
+    const base = path.basename(file).toLowerCase();
+    if (base.startsWith('vol-')) {
+      volumeSummaries.push({
+        file: path.relative(bookDir, file),
+        excerpt: (await fs.readFile(file, 'utf8')).slice(0, 1500).trim(),
+      });
+    } else if (base.startsWith('arc-')) {
+      arcSummaries.push({
+        file: path.relative(bookDir, file),
+        excerpt: (await fs.readFile(file, 'utf8')).slice(0, 1200).trim(),
+      });
+    }
+  }
+  for (const file of summaryFiles.slice(-3)) {
     foldedSummaries.push({
       file: path.relative(bookDir, file),
       excerpt: (await fs.readFile(file, 'utf8')).slice(0, 1200).trim(),
@@ -184,11 +248,15 @@ export async function buildContextPack(bookDir, targetChapter, options = {}) {
 
   return {
     targetChapter: Number(targetChapter),
+    coreContract,
     chapterPlan: chapterEntry,
     characterHardFacts,
     foreshadowAlerts,
     hardRules,
     wikiIndexExcerpt: wikiIndex ? wikiIndex.slice(0, 1500).trim() : '',
+    volumeSummaries,
+    arcSummaries: arcSummaries.slice(-3),
+    recentChapterSummaries,
     foldedSummaries,
     knowledgeHits,
     // 语态锚点强制放在结构最后：防跨章文风漂移

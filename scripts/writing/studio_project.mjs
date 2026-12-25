@@ -5,11 +5,69 @@ import { fileExists, readJson, sha256, writeJsonAtomic } from './lib/common.mjs'
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const STYLE_TEMPLATES_PATH = path.join(REPO_ROOT, 'assets/styles/templates.json');
+const CUSTOM_STYLES_PATH = path.join(REPO_ROOT, 'assets/styles/custom.json');
 
 export async function loadStyleTemplates() {
-  if (!(await fileExists(STYLE_TEMPLATES_PATH))) return [];
-  const data = await readJson(STYLE_TEMPLATES_PATH);
-  return Array.isArray(data.styles) ? data.styles : [];
+  const builtin = (await fileExists(STYLE_TEMPLATES_PATH))
+    ? ((await readJson(STYLE_TEMPLATES_PATH)).styles ?? [])
+    : [];
+  const custom = (await fileExists(CUSTOM_STYLES_PATH))
+    ? ((await readJson(CUSTOM_STYLES_PATH)).styles ?? [])
+    : [];
+  return [
+    ...builtin.map((s) => ({ ...s, isCustom: false })),
+    ...custom.map((s) => ({ ...s, isCustom: true })),
+  ];
+}
+
+export async function saveCustomStyleTemplate(input = {}) {
+  const name = String(input.name ?? '').trim().slice(0, 40);
+  if (!name) {
+    throw Object.assign(new Error('自定义文风名称不能为空'), { status: 400 });
+  }
+  const pacing = String(input.pacing ?? '').trim().slice(0, 300) || '节奏清晰，冲突驱动剧情，章末留钩子。';
+  const notes = String(input.notes ?? '').trim().slice(0, 400);
+  const recommendedWordsPerChapter = Math.max(
+    300,
+    Math.min(20000, Number(input.recommendedWordsPerChapter) || 2200),
+  );
+  const slug = name.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '-').replace(/^-|-$/g, '') || 'style';
+  const id = `custom-${slug}-${Date.now().toString(36).slice(-4)}`;
+
+  const existing = (await fileExists(CUSTOM_STYLES_PATH))
+    ? await readJson(CUSTOM_STYLES_PATH)
+    : { schemaVersion: 1, styles: [] };
+  const styles = Array.isArray(existing.styles) ? existing.styles : [];
+  const entry = {
+    id,
+    name,
+    genres: [],
+    recommendedWordsPerChapter,
+    paragraphRule: {
+      maxCharsPerParagraph: 120,
+      dialogueOnOwnLine: true,
+      style: '按作者自定义偏好执行。',
+    },
+    pacing,
+    dialogueStyle: '按自定义要求与角色身份执行。',
+    emotionPolicy: '以动作与具体细节呈现情绪。',
+    endingHook: '每章收尾保留悬念或推进钩子。',
+    referenceNotes: notes,
+    isCustom: true,
+    createdAt: new Date().toISOString(),
+  };
+  styles.push(entry);
+  await writeJsonAtomic(CUSTOM_STYLES_PATH, { schemaVersion: 1, styles });
+  return entry;
+}
+
+export async function deleteCustomStyleTemplate(id) {
+  if (!(await fileExists(CUSTOM_STYLES_PATH))) return { deleted: false };
+  const existing = await readJson(CUSTOM_STYLES_PATH);
+  const styles = Array.isArray(existing.styles) ? existing.styles : [];
+  const next = styles.filter((s) => s.id !== id);
+  await writeJsonAtomic(CUSTOM_STYLES_PATH, { schemaVersion: 1, styles: next });
+  return { deleted: next.length !== styles.length, styles: next };
 }
 
 function sanitizeBookName(rawName) {
@@ -32,21 +90,55 @@ export async function createBookProject(workspace, options = {}) {
   }
 
   const styles = await loadStyleTemplates();
-  const styleId = options.styleId || styles[0]?.id || 'fanqie-fast-payoff';
-  const style = styles.find((s) => s.id === styleId) || styles[0] || {
-    id: 'fanqie-fast-payoff',
-    name: '番茄快节奏爽文',
-    recommendedWordsPerChapter: 2000,
-    pacing: '开篇即冲突，每章留钩子。',
-    dialogueStyle: '短促直白。',
-    emotionPolicy: '动作与结果体现情绪。',
-    endingHook: '停在悬念或反转瞬间。',
-    paragraphRule: { maxCharsPerParagraph: 110 },
-  };
+  let style = null;
+  if (options.styleId === 'custom' && options.customStyle) {
+    const cs = options.customStyle;
+    const customName = String(cs.name ?? '').trim() || '自定义文风';
+    if (cs.saveAsPreset) {
+      style = await saveCustomStyleTemplate({
+        name: customName,
+        pacing: cs.pacing,
+        notes: cs.notes,
+        recommendedWordsPerChapter: options.minWordsPerChapter,
+      });
+    } else {
+      style = {
+        id: 'custom-inline',
+        name: customName,
+        recommendedWordsPerChapter: Number(options.minWordsPerChapter) || 2200,
+        pacing: String(cs.pacing ?? '').trim() || '节奏清晰，冲突驱动剧情。',
+        dialogueStyle: '按自定义要求与角色身份执行。',
+        emotionPolicy: '以动作与具体细节呈现情绪。',
+        endingHook: '每章收尾保留悬念或推进钩子。',
+        referenceNotes: String(cs.notes ?? '').trim(),
+        paragraphRule: { maxCharsPerParagraph: 120 },
+      };
+    }
+  } else {
+    const styleId = options.styleId || styles[0]?.id || 'fanqie-fast-payoff';
+    style = styles.find((s) => s.id === styleId) || styles[0] || {
+      id: 'fanqie-fast-payoff',
+      name: '番茄快节奏爽文',
+      recommendedWordsPerChapter: 2000,
+      pacing: '开篇即冲突，每章留钩子。',
+      dialogueStyle: '短促直白。',
+      emotionPolicy: '动作与结果体现情绪。',
+      endingHook: '停在悬念或反转瞬间。',
+      paragraphRule: { maxCharsPerParagraph: 110 },
+    };
+  }
 
   const targetChapters = Math.max(1, Math.min(3000, Number(options.targetChapters) || 100));
   const minWordsPerChapter = Math.max(300, Math.min(20000, Number(options.minWordsPerChapter) || style.recommendedWordsPerChapter || 2000));
   const genre = String(options.genre ?? '都市脑洞').trim() || '都市脑洞';
+  const subGenre = String(options.subGenre ?? '').trim();
+  const audience = ['男频', '女频', '全龄'].includes(options.audience) ? options.audience : '男频';
+  const pov = ['第三人称有限', '第一人称', '多视角', '上帝视角'].includes(options.pov) ? options.pov : '第三人称有限';
+  const platform = ['番茄', '起点', '知乎', '通用'].includes(options.platform) ? options.platform : '番茄';
+  const dormantThresholdChapters = Math.max(1, Math.min(50, Number(options.dormantThresholdChapters) || 5));
+  const protagonist = String(options.protagonist ?? '').trim();
+  const goldenFinger = String(options.goldenFinger ?? '').trim();
+  const references = String(options.references ?? style.referenceNotes ?? '').trim();
   const premise = String(options.premise ?? '').trim();
   const includeSample = Boolean(options.includeSample);
   const now = new Date().toISOString();
@@ -62,11 +154,19 @@ export async function createBookProject(workspace, options = {}) {
     schemaVersion: 1,
     title,
     genre,
+    subGenre,
+    audience,
+    pov,
+    platform,
+    dormantThresholdChapters,
     styleId: style.id,
     styleName: style.name,
     targetChapters,
     minWordsPerChapter,
     maxParagraphChars: style.paragraphRule?.maxCharsPerParagraph ?? 110,
+    protagonist,
+    goldenFinger,
+    references,
     premise,
     createdAt: now,
     updatedAt: now,
@@ -76,7 +176,7 @@ export async function createBookProject(workspace, options = {}) {
     path.join(targetDir, '00-人物档案.md'),
     includeSample
       ? `# 人物档案\n\n## 主角\n\n### 林澈\n- 定位：底层数据分析师，意外得到能预判明日异常信息的旧终端。\n- 说话风格：「行，账算清楚就行。」\n- 核心信条：有仇当场报，打脸不过夜。\n\n## 反派\n\n### 赵宇\n- 定位：部门总监，抢功甩锅。\n- 说话风格：「年轻人吃亏是福。」\n`
-      : `# 人物档案\n\n## 主角\n\n### 待定主角\n- 定位：\n- 说话风格：\n- 核心目标：\n\n## 反派\n\n## 配角\n`,
+      : `# 人物档案\n\n## 主角\n\n### 待定主角\n- 定位：${protagonist || '待补充'}\n- 金手指/核心优势：${goldenFinger || '待补充'}\n- 说话风格：\n- 核心目标：\n\n## 反派\n\n## 配角\n`,
     'utf8',
   );
 
@@ -84,13 +184,13 @@ export async function createBookProject(workspace, options = {}) {
     path.join(targetDir, '01-大纲.md'),
     includeSample
       ? `# 大纲与设定词典\n\n## 故事前提\n${premise || '主角在被裁员当晚拿到能提前看见 24 小时异常新闻的旧终端，以信息差破局逆袭。'}\n\n## 章节规划\n\n### 第 1 章：雨夜异变\n- 核心事件：被抢功裁员，旧终端零点重启刷出三条异常热搜。\n- 悬念钩子：第一条热搜指向明早的旧货街。\n\n### 第 2 章：第一桶金\n- 核心事件：主角提前布局捡漏，打脸势利前任与上司。\n- 悬念钩子：赵宇背后的资本浮出水面。\n`
-      : `# 大纲与设定词典\n\n## 故事前提\n${premise || '待补充核心创意与卖点。'}\n\n## 世界观与核心规则\n- \n\n## 设定词典\n| 名词 | 首次出现章 | 读者已知 | 计划揭示章 |\n| --- | --- | --- | --- |\n\n## 章节规划\n`,
+      : `# 大纲与设定词典\n\n- 题材：${genre}${subGenre ? ` · ${subGenre}` : ''}\n- 目标读者：${audience} | 叙事视角：${pov} | 目标平台：${platform}\n\n## 故事前提\n${premise || '待补充核心创意与卖点。'}\n\n## 金手指与核心规则\n- ${goldenFinger || '待补充'}\n\n## 设定词典\n| 名词 | 首次出现章 | 读者已知 | 计划揭示章 |\n| --- | --- | --- | --- |\n\n## 章节规划\n`,
     'utf8',
   );
 
   await fs.writeFile(
     path.join(targetDir, '03-文风基准.md'),
-    `# 文风基准与红线\n\n- 绑定文风：**${style.name}**（\`${style.id}\`）\n- 节奏：${style.pacing}\n- 对话：${style.dialogueStyle}\n- 情绪：${style.emotionPolicy}\n- 章末钩子：${style.endingHook}\n- 单段建议上限：${style.paragraphRule?.maxCharsPerParagraph ?? 110} 字\n\n## 全书红线\n- 严禁出现 AI 自述、占位符和模板化套话。\n- 关键道具、金额、时间节点必须与 \`06-硬数字与规则表.json\` 保持一致。\n- 锁定章节（\`locked: true\`）禁止 Agent 覆盖。\n\n## 校准段落\n（第 1 章定稿后，摘录 600–1000 字最佳语态段落放于此处，防跨章文风漂移。）\n`,
+    `# 文风基准与红线\n\n- 绑定文风：**${style.name}**（\`${style.id}\`）\n- 目标读者：${audience} | 叙事视角：${pov} | 目标平台：${platform}\n- 节奏：${style.pacing}\n- 对话：${style.dialogueStyle}\n- 情绪：${style.emotionPolicy}\n- 章末钩子：${style.endingHook}\n- 单段建议上限：${style.paragraphRule?.maxCharsPerParagraph ?? 110} 字\n${references ? `\n## 参考作品与禁区\n${references}\n` : ''}\n## 全书红线\n- 严禁出现 AI 自述、占位符和模板化套话。\n- 关键道具、金额、时间节点必须与 \`06-硬数字与规则表.json\` 保持一致。\n- 锁定章节（\`locked: true\`）禁止 Agent 覆盖。\n\n## 校准段落\n（第 1 章定稿后，摘录 600–1000 字最佳语态段落放于此处，防跨章文风漂移。）\n`,
     'utf8',
   );
 
@@ -139,7 +239,7 @@ export async function createBookProject(workspace, options = {}) {
 
   await writeJsonAtomic(path.join(targetDir, '04-伏笔账本.json'), {
     schemaVersion: 1,
-    dormantThresholdChapters: 5,
+    dormantThresholdChapters,
     items: includeSample
       ? [
           {

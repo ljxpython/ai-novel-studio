@@ -15,7 +15,9 @@ import { formatForFanqie } from '../../../../../scripts/export/export_fanqie.mjs
 import {
   buildLineDiff,
   createBookProject,
+  deleteCustomStyleTemplate,
   loadStyleTemplates,
+  saveCustomStyleTemplate,
 } from '../../../../../scripts/writing/studio_project.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../..');
@@ -178,6 +180,19 @@ export async function handleStudioRoute({ req, res, url, pathname, catalog, sess
         styles: await loadStyleTemplates(),
         workspace: catalog.workspace,
       });
+      return true;
+    }
+
+    // 0.2 自定义文风模板管理（写入 assets/styles/custom.json，不污染内置模板）
+    if (pathname === '/api/studio/styles' && req.method === 'POST') {
+      const body = JSON.parse(await readBody(req, 16 * 1024));
+      if (body.action === 'delete' && body.id) {
+        await deleteCustomStyleTemplate(String(body.id));
+        json(200, { styles: await loadStyleTemplates() });
+        return true;
+      }
+      const created = await saveCustomStyleTemplate(body);
+      json(201, { created, styles: await loadStyleTemplates() });
       return true;
     }
 

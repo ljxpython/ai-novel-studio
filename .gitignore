@@ -5,3 +5,4 @@ node_modules/
 books/*
 !books/.gitkeep
 books/**/.DS_Store
+assets/styles/custom.json

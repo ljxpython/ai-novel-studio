@@ -33,7 +33,11 @@ npm run export:fanqie -- <作品目录> ./dist/fanqie.txt --only-finalized
 
 直接用 Antigravity、Claude Code、Codex CLI 等打开本目录即可开始协作。详细设计见 [docs/PLAN.md](./docs/PLAN.md) 与 [AGENTS.md](./AGENTS.md)。
 
-## 开源致谢
+## 开源致谢与设计参考
 
-- [PenglongHuang/chinese-novelist-skill](https://github.com/PenglongHuang/chinese-novelist-skill)（MIT）
-- [Astro-Han/karpathy-llm-wiki](https://github.com/Astro-Han/karpathy-llm-wiki)（MIT）
+- **直接迁入的 MIT 底座**：
+  - [PenglongHuang/chinese-novelist-skill](https://github.com/PenglongHuang/chinese-novelist-skill)（MIT）— 创作流水线、写作指南、校验脚本与「小说书房」工作台底座
+  - [Astro-Han/karpathy-llm-wiki](https://github.com/Astro-Han/karpathy-llm-wiki)（MIT）— `Ingest / Query / Lint` 编译式记忆流程与证据校验脚本
+- **仅借鉴设计思想与产品经验（净室实现，未拷贝源码）**：
+  - [EthanYoQ/Pagekin](https://github.com/EthanYoQ/Pagekin)（GPL-3.0，书童）— 借鉴「设定 → 架构 → 蓝图 → 正文」清晰心智、独立伏笔追踪与沉寂提醒、按章回溯人物状态及逐字引文验收思路
+  - [ExplosiveCoderflome/AI-Novel-Writing-Assistant](https://github.com/ExplosiveCoderflome/AI-Novel-Writing-Assistant)（AGPL-3.0，Biz Novel Studio）— 借鉴 WriteGuard 写保护守卫、全书/分卷红线作用域、文风模板与正反例 Anti-AI 规则维度、稳定/动态上下文分层思路

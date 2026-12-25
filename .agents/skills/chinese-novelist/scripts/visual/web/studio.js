@@ -24,6 +24,15 @@ const LABELS = {
 
 const TASK_OPTIONS = Object.entries(LABELS.task).map(([value, label]) => ({ value, label }));
 const REVIEW_TYPES = Object.entries(LABELS.rev).map(([value, label]) => ({ value, label }));
+const GENRE_PRESETS = [
+  '都市脑洞', '都市日常', '都市高武', '职场商战',
+  '悬疑灵异', '规则怪谈', '无限流', '末世求生',
+  '玄幻仙侠', '西幻奇幻', '历史架空', '科幻未来',
+  '重生年代', '现言甜宠', '古言宅斗', '大女主逆袭',
+];
+const AUDIENCES = ['男频', '女频', '全龄'];
+const POVS = ['第三人称有限', '第一人称', '多视角', '上帝视角'];
+const PLATFORMS = ['番茄', '起点', '知乎', '通用'];
 
 const state = {
   sessionToken: '',
@@ -41,6 +50,7 @@ const state = {
   selectedReviewType: 'revise',
   selectedStyleId: 'fanqie-fast-payoff',
   activeThreadId: null,
+  mobileThreadOpen: false,
   newThreadOpen: false,
   proseReport: null,
   diffData: null,
@@ -192,43 +202,58 @@ function mountSidebarNewButton() {
 }
 
 function mountNavTabs() {
-  const nav = document.getElementById('navigation');
-  if (!nav || nav.hidden || !state.projectId) return;
+  const targets = [
+    { el: document.getElementById('navigation'), isMobile: false },
+    { el: document.getElementById('mobile-tabs'), isMobile: true },
+  ];
   const pending = Number(state.projectStatus?.pendingTasks || 0);
   const unread = Number(state.projectStatus?.unreadDialogues || 0);
   const totalCollab = pending + unread;
   const fsWarn = Number(state.projectStatus?.foreshadowSummary?.overdue || 0)
     + Number(state.projectStatus?.foreshadowSummary?.dormant || 0);
   const sig = `${state.projectId}:${state.activePage || ''}:${totalCollab}:${fsWarn}`;
-  if (nav.dataset.studioSig === sig && nav.querySelectorAll('.studio-nav-tab').length === 2) {
+
+  for (const { el: nav, isMobile } of targets) {
+    if (!nav || !state.projectId) continue;
+    if (!isMobile && nav.hidden) continue;
+    // 手机底栏缩短原版四字标签为两字，保证 6 项在 375px 单行美观不挤
+    if (isMobile) {
+      const shortMap = { progress: '进度', read: '正文', docs: '资料', report: '报告' };
+      nav.querySelectorAll('a.view-tab[data-view]').forEach((a) => {
+        const short = shortMap[a.dataset.view];
+        if (short && a.textContent !== short) a.textContent = short;
+      });
+    }
+    if (nav.dataset.studioSig === sig && nav.querySelectorAll('.studio-nav-tab').length === 2) {
+      if (state.activePage) {
+        nav.querySelectorAll('a.view-tab[aria-current="page"]').forEach((a) => a.removeAttribute('aria-current'));
+      }
+      continue;
+    }
+    nav.dataset.studioSig = sig;
+    nav.querySelectorAll('.studio-nav-tab').forEach((el) => el.remove());
+
+    const ledgerBtn = document.createElement('button');
+    ledgerBtn.type = 'button';
+    ledgerBtn.className = 'view-tab studio-nav-tab';
+    ledgerBtn.dataset.studioAct = 'open-page';
+    ledgerBtn.dataset.page = 'ledger';
+    ledgerBtn.innerHTML = `账本${fsWarn ? `<span class="studio-dot" title="有 ${fsWarn} 条逾期或沉寂伏笔"></span>` : ''}`;
+    if (state.activePage === 'ledger') ledgerBtn.setAttribute('aria-current', 'page');
+
+    const collabBtn = document.createElement('button');
+    collabBtn.type = 'button';
+    collabBtn.className = 'view-tab studio-nav-tab';
+    collabBtn.dataset.studioAct = 'open-page';
+    collabBtn.dataset.page = 'collab';
+    collabBtn.innerHTML = `协作${totalCollab ? `<span class="studio-nav-count">${totalCollab}</span>` : ''}`;
+    if (state.activePage === 'collab') collabBtn.setAttribute('aria-current', 'page');
+
     if (state.activePage) {
       nav.querySelectorAll('a.view-tab[aria-current="page"]').forEach((a) => a.removeAttribute('aria-current'));
     }
-    return;
+    nav.append(ledgerBtn, collabBtn);
   }
-  nav.dataset.studioSig = sig;
-  nav.querySelectorAll('.studio-nav-tab').forEach((el) => el.remove());
-
-  const ledgerBtn = document.createElement('button');
-  ledgerBtn.type = 'button';
-  ledgerBtn.className = 'view-tab studio-nav-tab';
-  ledgerBtn.dataset.studioAct = 'open-page';
-  ledgerBtn.dataset.page = 'ledger';
-  ledgerBtn.innerHTML = `账本${fsWarn ? `<span class="studio-dot" title="有 ${fsWarn} 条逾期或沉寂伏笔"></span>` : ''}`;
-  if (state.activePage === 'ledger') ledgerBtn.setAttribute('aria-current', 'page');
-
-  const collabBtn = document.createElement('button');
-  collabBtn.type = 'button';
-  collabBtn.className = 'view-tab studio-nav-tab';
-  collabBtn.dataset.studioAct = 'open-page';
-  collabBtn.dataset.page = 'collab';
-  collabBtn.innerHTML = `协作${totalCollab ? `<span class="studio-nav-count">${totalCollab}</span>` : ''}`;
-  if (state.activePage === 'collab') collabBtn.setAttribute('aria-current', 'page');
-
-  if (state.activePage) {
-    nav.querySelectorAll('a.view-tab[aria-current="page"]').forEach((a) => a.removeAttribute('aria-current'));
-  }
-  nav.append(ledgerBtn, collabBtn);
 }
 
 function mountReaderActions() {
@@ -303,6 +328,7 @@ function renderDrawer() {
 
   const tabs = [['prose', '质检'], ['diff', '改动'], ['reviews', '批注']];
   drawer.innerHTML = `
+    <span class="studio-sheet-handle" aria-hidden="true"></span>
     <div class="studio-drawer-head">
       <span class="studio-drawer-title">第 ${state.chapterNumber} 章 · 校样检查</span>
       <button type="button" class="studio-text-btn" data-studio-act="close-drawer">收起</button>
@@ -433,6 +459,7 @@ function renderActivePage() {
       const pane = currentThread ? `
         <div class="studio-dlg-pane">
           <div class="studio-dlg-head">
+            <button type="button" class="studio-text-btn studio-back-btn" data-studio-act="back-thread-list">← 返回话题列表</button>
             <div class="studio-card-top">
               <h3>${e(currentThread.title)}</h3>
               <span class="studio-chip ${currentThread.status === 'resolved' ? 'resolved' : 'open'}">${currentThread.status === 'resolved' ? '已完结' : '进行中'}</span>
@@ -464,7 +491,8 @@ function renderActivePage() {
         </div>
       ` : '<div class="studio-dlg-pane"><p class="studio-empty">选择左侧话题查看对话，或发起新留言。</p></div>';
 
-      bodyHtml = `${tiles}${newForm}<div class="studio-dlg-layout">${threadList}${pane}</div>`;
+      const dlgModeClass = state.mobileThreadOpen && currentThread ? 'is-mobile-detail' : 'is-mobile-list';
+      bodyHtml = `${tiles}${newForm}<div class="studio-dlg-layout ${dlgModeClass}">${threadList}${pane}</div>`;
     } else {
       const pendingCount = state.inboxTasks.filter((t) => t.status !== 'done').length;
       const doneCount = state.inboxTasks.length - pendingCount;
@@ -678,27 +706,82 @@ function openNewBookModal() {
   const styles = state.styles.length
     ? state.styles
     : [{ id: 'fanqie-fast-payoff', name: '番茄快节奏爽文', recommendedWordsPerChapter: 2000, pacing: '开篇即冲突，每章留钩子。' }];
-  if (!styles.some((s) => s.id === state.selectedStyleId)) state.selectedStyleId = styles[0].id;
+  if (state.selectedStyleId !== 'custom' && !styles.some((s) => s.id === state.selectedStyleId)) {
+    state.selectedStyleId = styles[0].id;
+  }
+  const isCustom = state.selectedStyleId === 'custom';
+  const defaultWords = styles.find((s) => s.id === state.selectedStyleId)?.recommendedWordsPerChapter || 2000;
+
+  const segGroup = (name, items, current, act) => `
+    <div class="segmented small studio-seg-inline" role="group">
+      ${items.map((val) => `<button type="button" data-studio-act="${act}" data-field="${name}" data-value="${e(val)}" aria-pressed="${val === current}">${e(val)}</button>`).join('')}
+    </div>
+  `;
 
   dlg.innerHTML = `
     <h2>新建小说作品</h2>
-    <p class="studio-modal-desc">创建纯文本目录骨架与全套账本，支持任意编程 Agent 直接协作写作与校样。</p>
+    <p class="studio-modal-desc">定好核心方向与文风，自动生成纯文本目录骨架与全套账本。</p>
     <form class="studio-form" id="studio-new-book-form">
       <div class="studio-form-row">
         <label>书名<input name="title" required placeholder="例如：旧城拾遗记"></label>
-        <label>题材<input name="genre" value="都市脑洞"></label>
+        <label>题材（可输入或选择）
+          <div class="studio-select studio-combobox" data-studio-select="genre">
+            <input name="genre" value="都市脑洞" autocomplete="off" placeholder="输入或选择题材">
+            <button type="button" class="studio-combo-toggle" data-studio-act="toggle-genre" aria-label="展开预选题材" aria-expanded="false">
+              <svg class="studio-select-chevron" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.25L6 7.75l3.5-3.5"/></svg>
+            </button>
+            <div class="studio-select-menu studio-genre-menu" role="listbox">
+              ${GENRE_PRESETS.map((g) => `<button type="button" class="studio-select-opt" role="option" data-studio-act="pick-genre" data-value="${e(g)}" aria-selected="${g === '都市脑洞'}">${e(g)}</button>`).join('')}
+            </div>
+          </div>
+        </label>
       </div>
-      <label>文风流派
+      <div class="studio-form-row">
+        <label>目标读者
+          <input type="hidden" name="audience" value="男频">
+          ${segGroup('audience', AUDIENCES, '男频', 'pick-modal-seg')}
+        </label>
+        <label>叙事视角
+          <input type="hidden" name="pov" value="第三人称有限">
+          ${segGroup('pov', POVS, '第三人称有限', 'pick-modal-seg')}
+        </label>
+      </div>
+      <label>文风流派（预设 + 自定义）
         <input type="hidden" name="styleId" value="${e(state.selectedStyleId)}">
         <div class="studio-style-grid">
-          ${styles.map((s) => `<button type="button" class="studio-style-card" data-studio-act="pick-style" data-style-id="${e(s.id)}" data-words="${e(s.recommendedWordsPerChapter || 2000)}" aria-pressed="${s.id === state.selectedStyleId}"><strong>${e(s.name)}</strong><small>建议 ${e(s.recommendedWordsPerChapter || 2000)} 字 · ${e(s.pacing || '')}</small></button>`).join('')}
+          ${styles.map((s) => `<button type="button" class="studio-style-card" data-studio-act="pick-style" data-style-id="${e(s.id)}" data-words="${e(s.recommendedWordsPerChapter || 2000)}" aria-pressed="${s.id === state.selectedStyleId}"><strong>${e(s.name)}</strong>${s.isCustom ? `<span class="studio-style-del" data-studio-act="del-custom-style" data-style-id="${e(s.id)}" title="删除自定义预设">×</span>` : ''}<small>建议 ${e(s.recommendedWordsPerChapter || 2000)} 字 · ${e(s.pacing || '')}</small></button>`).join('')}
+          <button type="button" class="studio-style-card is-custom-entry" data-studio-act="pick-style" data-style-id="custom" data-words="2200" aria-pressed="${isCustom}"><strong>+ 自定义文风</strong><small>写下你自己的节奏、对白与禁区，可存为常用预设。</small></button>
+        </div>
+        <div class="studio-custom-style-box" id="studio-custom-style-box"${isCustom ? '' : ' hidden'}>
+          <input name="customStyleName" placeholder="自定义流派名称（如：冷硬短句商战流）">
+          <input name="customStylePacing" placeholder="节奏与对白风格（如：多短句多对话，少心理独白，结尾强钩子）">
+          <input name="customStyleNotes" placeholder="参考作品或文风禁区（可选）">
+          <label style="flex-direction:row;align-items:center;gap:8px;color:var(--ink)"><input name="saveStylePreset" type="checkbox" style="width:auto"> 保存为我的常用文风预设（以后建书可直接选用）</label>
         </div>
       </label>
       <div class="studio-form-row">
         <label>目标章数<input name="targetChapters" type="number" min="1" max="3000" value="100"></label>
-        <label>每章字数<input name="minWordsPerChapter" type="number" min="300" max="20000" value="${e(styles.find((s) => s.id === state.selectedStyleId)?.recommendedWordsPerChapter || 2000)}"></label>
+        <label>每章字数<input name="minWordsPerChapter" type="number" min="300" max="20000" value="${e(defaultWords)}"></label>
       </div>
-      <label>故事前提与核心卖点<textarea name="premise" placeholder="主角遇到什么处境，获得什么优势，主线冲突是什么"></textarea></label>
+      <label>故事前提与核心卖点<textarea name="premise" style="min-height:56px" placeholder="主角遇到什么处境，获得什么优势，主线冲突是什么"></textarea></label>
+      <details class="studio-more-details">
+        <summary>更多设定（可选：平台 / 伏笔提醒 / 主角与金手指）</summary>
+        <div class="studio-more-body">
+          <div class="studio-form-row">
+            <label>发布平台
+              <input type="hidden" name="platform" value="番茄">
+              ${segGroup('platform', PLATFORMS, '番茄', 'pick-modal-seg')}
+            </label>
+            <label>伏笔沉寂提醒（章）<input name="dormantThresholdChapters" type="number" min="1" max="50" value="5"></label>
+          </div>
+          <label>细分标签<input name="subGenre" placeholder="如：信息差 / 无敌 / 种田 / 破镜重圆"></label>
+          <div class="studio-form-row">
+            <label>主角一句话<input name="protagonist" placeholder="身份、性格与核心目标"></label>
+            <label>金手指 / 核心优势<input name="goldenFinger" placeholder="获取方式、能力与限制"></label>
+          </div>
+          <label>参考作品与全局禁区<input name="references" placeholder="可选：参考某书节奏，或明确禁止桥段"></label>
+        </div>
+      </details>
       <label style="flex-direction:row;align-items:center;gap:8px;color:var(--ink)"><input name="includeSample" type="checkbox" style="width:auto"> 同时生成 2 章演示内容（用于体验校样检查）</label>
       <div class="studio-modal-error" id="studio-new-book-err"></div>
       <div class="studio-form-foot end">
@@ -770,8 +853,10 @@ function bindEvents() {
     }, 60);
   };
   const navEl = document.getElementById('navigation');
+  const mobileNavEl = document.getElementById('mobile-tabs');
   const contentEl = document.getElementById('content');
   if (navEl) new MutationObserver(scheduleMount).observe(navEl, { childList: true });
+  if (mobileNavEl) new MutationObserver(scheduleMount).observe(mobileNavEl, { childList: true });
   if (contentEl) new MutationObserver(scheduleMount).observe(contentEl, { childList: true });
 
   window.addEventListener('hashchange', () => {
@@ -784,6 +869,29 @@ function bindEvents() {
 
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') closeAllSelects();
+  });
+
+  // 题材可输入组合框：聚焦或输入时实时过滤预选项
+  document.addEventListener('focusin', (event) => {
+    const comboInput = event.target.closest?.('.studio-combobox input[name="genre"]');
+    if (!comboInput) return;
+    const box = comboInput.closest('.studio-combobox');
+    closeAllSelects();
+    box.classList.add('is-open');
+    box.querySelector('.studio-combo-toggle')?.setAttribute('aria-expanded', 'true');
+    box.querySelectorAll('.studio-select-opt').forEach((o) => { o.hidden = false; });
+  });
+  document.addEventListener('input', (event) => {
+    const comboInput = event.target.closest?.('.studio-combobox input[name="genre"]');
+    if (!comboInput) return;
+    const box = comboInput.closest('.studio-combobox');
+    const kw = comboInput.value.trim().toLowerCase();
+    box.classList.add('is-open');
+    box.querySelectorAll('.studio-select-opt').forEach((o) => {
+      const val = (o.dataset.value || '').toLowerCase();
+      o.hidden = Boolean(kw) && !val.includes(kw);
+      o.setAttribute('aria-selected', String(o.dataset.value === comboInput.value.trim()));
+    });
   });
 
   document.addEventListener('click', async (event) => {
@@ -824,11 +932,54 @@ function bindEvents() {
         closeAllSelects();
         return;
       }
+      if (act === 'toggle-genre') {
+        const box = actEl.closest('.studio-combobox');
+        const wasOpen = box.classList.contains('is-open');
+        closeAllSelects();
+        if (!wasOpen) {
+          box.classList.add('is-open');
+          actEl.setAttribute('aria-expanded', 'true');
+          box.querySelectorAll('.studio-select-opt').forEach((o) => { o.hidden = false; });
+        }
+        return;
+      }
+      if (act === 'pick-genre') {
+        const box = actEl.closest('.studio-combobox');
+        const val = actEl.dataset.value;
+        box.querySelector('input[name="genre"]').value = val;
+        box.querySelectorAll('.studio-select-opt').forEach((o) => o.setAttribute('aria-selected', String(o === actEl)));
+        closeAllSelects();
+        return;
+      }
       if (act === 'pick-rev-type') {
         state.selectedReviewType = actEl.dataset.value;
         const form = document.getElementById('studio-review-form');
         if (form) form.querySelector('input[name="type"]').value = state.selectedReviewType;
         actEl.closest('.segmented')?.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === actEl)));
+        return;
+      }
+      if (act === 'pick-modal-seg') {
+        const field = actEl.dataset.field;
+        const val = actEl.dataset.value;
+        const form = document.getElementById('studio-new-book-form');
+        if (form && field) {
+          const input = form.querySelector(`input[name="${field}"]`);
+          if (input) input.value = val;
+        }
+        actEl.closest('.segmented')?.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === actEl)));
+        return;
+      }
+      if (act === 'del-custom-style') {
+        event.stopPropagation();
+        const delId = actEl.dataset.styleId;
+        const res = await apiJson('/api/studio/styles', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'delete', id: delId }),
+        });
+        state.styles = res.styles || [];
+        if (state.selectedStyleId === delId) state.selectedStyleId = state.styles[0]?.id || 'custom';
+        toast('已删除自定义文风预设');
+        openNewBookModal();
         return;
       }
       if (act === 'pick-style') {
@@ -837,6 +988,8 @@ function bindEvents() {
         if (form) {
           form.querySelector('input[name="styleId"]').value = state.selectedStyleId;
           form.querySelector('input[name="minWordsPerChapter"]').value = actEl.dataset.words || '2000';
+          const customBox = document.getElementById('studio-custom-style-box');
+          if (customBox) customBox.hidden = state.selectedStyleId !== 'custom';
         }
         actEl.closest('.studio-style-grid')?.querySelectorAll('.studio-style-card').forEach((c) => c.setAttribute('aria-pressed', String(c === actEl)));
         return;
@@ -864,6 +1017,12 @@ function bindEvents() {
       }
       if (act === 'pick-thread') {
         state.activeThreadId = actEl.dataset.id;
+        state.mobileThreadOpen = true;
+        renderActivePage();
+        return;
+      }
+      if (act === 'back-thread-list') {
+        state.mobileThreadOpen = false;
         renderActivePage();
         return;
       }
@@ -1059,18 +1218,37 @@ function bindEvents() {
       if (id === 'studio-new-book-form') {
         const errBox = document.getElementById('studio-new-book-err');
         try {
+          const styleId = String(fd.get('styleId') || '');
+          const payload = {
+            title: String(fd.get('title') || ''),
+            genre: String(fd.get('genre') || ''),
+            subGenre: String(fd.get('subGenre') || ''),
+            audience: String(fd.get('audience') || '男频'),
+            pov: String(fd.get('pov') || '第三人称有限'),
+            platform: String(fd.get('platform') || '番茄'),
+            dormantThresholdChapters: Number(fd.get('dormantThresholdChapters') || 5),
+            protagonist: String(fd.get('protagonist') || ''),
+            goldenFinger: String(fd.get('goldenFinger') || ''),
+            references: String(fd.get('references') || ''),
+            styleId,
+            targetChapters: Number(fd.get('targetChapters') || 100),
+            minWordsPerChapter: Number(fd.get('minWordsPerChapter') || 2000),
+            premise: String(fd.get('premise') || ''),
+            includeSample: Boolean(fd.get('includeSample')),
+          };
+          if (styleId === 'custom') {
+            payload.customStyle = {
+              name: String(fd.get('customStyleName') || '').trim() || '自定义文风',
+              pacing: String(fd.get('customStylePacing') || '').trim(),
+              notes: String(fd.get('customStyleNotes') || '').trim(),
+              saveAsPreset: Boolean(fd.get('saveStylePreset')),
+            };
+          }
           await apiJson('/api/studio/books', {
             method: 'POST',
-            body: JSON.stringify({
-              title: String(fd.get('title') || ''),
-              genre: String(fd.get('genre') || ''),
-              styleId: String(fd.get('styleId') || ''),
-              targetChapters: Number(fd.get('targetChapters') || 100),
-              minWordsPerChapter: Number(fd.get('minWordsPerChapter') || 2000),
-              premise: String(fd.get('premise') || ''),
-              includeSample: Boolean(fd.get('includeSample')),
-            }),
+            body: JSON.stringify(payload),
           });
+          if (payload.customStyle?.saveAsPreset) state.styles = [];
           document.getElementById('studio-new-book-dialog')?.close();
           toast('作品已创建');
           setTimeout(() => location.reload(), 250);

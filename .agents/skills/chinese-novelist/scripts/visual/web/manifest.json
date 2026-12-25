@@ -1,0 +1,17 @@
+{
+  "name": "小说书房 · AI Novel Studio",
+  "short_name": "小说书房",
+  "description": "面向 AI 编程 Agent 的本地优先小说写作与校样工作台",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f5f2",
+  "theme_color": "#f6f5f2",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

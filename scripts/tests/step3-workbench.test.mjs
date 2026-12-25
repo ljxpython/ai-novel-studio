@@ -140,16 +140,51 @@ test('studio workbench APIs: status, lock, prose-check, reviews, foreshadow, wik
       assert.match(txt, /“你确定吗？别后悔！”/);
       assert.doesNotMatch(txt, /草稿内容/);
 
-      // 元数据与新建作品（含 2 章演示书）
+      // 元数据与新建作品（含 2 章演示书 + 扩展设定字段）
       const studioMeta = await (await fetch(`${wb.url}api/studio/meta`)).json();
-      assert.ok(Array.isArray(studioMeta.styles) && studioMeta.styles.length >= 5);
+      assert.ok(Array.isArray(studioMeta.styles) && studioMeta.styles.length >= 8);
 
       const newBookRes = await fetch(`${wb.url}api/studio/books`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Workbench-Token': token },
-        body: JSON.stringify({ title: '新书样板', genre: '都市', styleId: 'fanqie-fast-payoff', includeSample: true }),
+        body: JSON.stringify({
+          title: '新书样板',
+          genre: '规则怪谈',
+          subGenre: '职场反转',
+          audience: '女频',
+          pov: '第一人称',
+          platform: '知乎',
+          dormantThresholdChapters: 7,
+          protagonist: '实习生苏宁',
+          goldenFinger: '能看见隐藏工牌规则',
+          styleId: 'custom',
+          customStyle: { name: '冷冽短句流', pacing: '极短句，快反转', saveAsPreset: false },
+          includeSample: true,
+        }),
       });
       assert.equal(newBookRes.status, 201);
+      const bookJson = JSON.parse(await fs.readFile(path.join(workspace, '新书样板', 'book.json'), 'utf8'));
+      assert.equal(bookJson.audience, '女频');
+      assert.equal(bookJson.pov, '第一人称');
+      assert.equal(bookJson.platform, '知乎');
+      assert.equal(bookJson.dormantThresholdChapters, 7);
+      assert.equal(bookJson.styleName, '冷冽短句流');
+      const fsJson = JSON.parse(await fs.readFile(path.join(workspace, '新书样板', '04-伏笔账本.json'), 'utf8'));
+      assert.equal(fsJson.dormantThresholdChapters, 7);
+
+      // 自定义文风预设增删（测完清理）
+      const createdStyle = await (await fetch(`${wb.url}api/studio/styles`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Workbench-Token': token },
+        body: JSON.stringify({ name: '临时测试文风', pacing: '测试节奏' }),
+      })).json();
+      assert.ok(createdStyle.created?.id);
+      const afterDelStyle = await (await fetch(`${wb.url}api/studio/styles`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Workbench-Token': token },
+        body: JSON.stringify({ action: 'delete', id: createdStyle.created.id }),
+      })).json();
+      assert.ok(!afterDelStyle.styles.some((s) => s.id === createdStyle.created.id));
       const newBookMeta = await (await fetch(`${wb.url}api/projects`)).json();
       const newBook = newBookMeta.projects.find((p) => p.id !== id);
       assert.ok(newBook);

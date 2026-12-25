@@ -10,7 +10,7 @@ import { savePreferences } from './preferences.mjs';
 import { handleStudioRoute } from './studio-addon.mjs';
 
 const webRoot = new URL('./web/', import.meta.url);
-const staticFiles = new Set(['index.html', 'styles.css', 'studio.css', 'studio.js', 'boot.js', 'app.js', 'views.js', 'reader.js', 'settings.js', 'report.js', 'markdown.js', 'documents.js', 'favicon.svg', 'vendor/markdown-it.min.js', 'vendor/purify.min.js']);
+const staticFiles = new Set(['index.html', 'styles.css', 'studio.css', 'studio.js', 'manifest.json', 'boot.js', 'app.js', 'views.js', 'reader.js', 'settings.js', 'report.js', 'markdown.js', 'documents.js', 'favicon.svg', 'vendor/markdown-it.min.js', 'vendor/purify.min.js']);
 const types = { '.png':'image/png', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.gif':'image/gif', '.webp':'image/webp', '.avif':'image/avif' };
 
 /* 目录选择框的 PowerShell 脚本：IFileDialog 的 COM 互操作必须保持 vtable 顺序（IModalWindow::Show 起依次列出）。
@@ -196,7 +196,7 @@ export async function startWorkbench({ workspace, port = 0, intervalMs = 1500 })
       const name = pathname === '/' ? 'index.html' : pathname.slice(1);
       if (staticFiles.has(name)) {
         const data=await fs.readFile(new URL(name,webRoot));
-        const type=name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':name.endsWith('.svg')?'image/svg+xml':'text/html';
+        const type=name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':name.endsWith('.json')?'application/manifest+json':name.endsWith('.svg')?'image/svg+xml':'text/html';
         res.writeHead(200,{'Content-Type':type+'; charset=utf-8'});res.end(req.method==='HEAD'?undefined:data);return;
       }
       json(404,{error:'找不到此页面或资源'});

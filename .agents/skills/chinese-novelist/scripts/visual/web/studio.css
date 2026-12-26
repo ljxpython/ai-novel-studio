@@ -827,6 +827,260 @@ mark.diff-add {
   .studio-stage-item-detail { grid-column: 2; font-size: 0.75rem; margin-top: -2px; }
 }
 
+/* ============================================================
+   人物图鉴画廊（2:3 全身立绘 + 原始档案双切换 + 详情弹窗）
+   ============================================================ */
+.studio-char-wrap {
+  max-width: 960px;
+  margin: 0 auto 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+#content:has(#studio-char-wrap):has(.doc-toc[hidden]) {
+  display: block;
+}
+.studio-char-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.studio-char-summary {
+  font-size: 0.8571rem;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.studio-char-summary strong { color: var(--ink); font-weight: 600; }
+.studio-char-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.studio-char-filters { display: flex; flex-wrap: wrap; gap: 4px; }
+.studio-char-search {
+  width: 220px;
+  max-width: 100%;
+  height: 34px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctl);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.8571rem;
+}
+.studio-char-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+.studio-char-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+  text-align: left;
+  cursor: pointer;
+  transition: transform .16s ease, border-color .16s ease, box-shadow .16s ease;
+}
+.studio-char-card:hover {
+  border-color: var(--dim);
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px rgba(24, 18, 12, 0.08);
+}
+.studio-char-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  background: #f2ecdd;
+  border-bottom: 1px solid var(--hairline);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+:root[data-appearance=dark] .studio-char-frame {
+  background: #23211d;
+}
+.studio-char-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center bottom;
+  display: block;
+}
+.studio-char-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--faint);
+}
+.studio-char-seal {
+  width: 54px;
+  height: 54px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-family: "Songti SC", "KaiTi", serif;
+  font-size: 1.75rem;
+}
+.studio-char-card.has-art .studio-char-seal,
+.studio-char-placeholder.is-large .studio-char-seal {
+  width: 72px;
+  height: 72px;
+  font-size: 2.2rem;
+}
+.studio-char-count {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(24, 20, 16, 0.72);
+  color: #f7f3e8;
+  font-size: 0.7143rem;
+  font-variant-numeric: tabular-nums;
+}
+.studio-char-meta {
+  padding: 10px 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.studio-char-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.studio-char-name-row strong {
+  font-size: 0.9643rem;
+  color: var(--ink);
+  font-weight: 600;
+}
+.studio-char-tier {
+  font-size: 0.68rem;
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: var(--seal);
+  background: var(--repair-wash);
+  border: 1px solid color-mix(in srgb, var(--seal) 28%, transparent);
+}
+.studio-char-role {
+  margin: 0;
+  font-size: 0.7857rem;
+  line-height: 1.45;
+  color: var(--dim);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 人物详情弹窗 */
+.studio-char-dialog:not([open]) { display: none !important; }
+.studio-char-dialog {
+  width: min(920px, 94vw);
+  max-height: min(86vh, 780px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-pop);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.studio-char-dialog::backdrop { background: rgba(10, 14, 12, 0.5); }
+.studio-char-detail-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.studio-char-detail-head h2 { margin: 0 0 2px; font-size: 1.25rem; display: flex; align-items: center; gap: 8px; }
+.studio-char-detail-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
+  padding: 20px;
+}
+.studio-char-detail-art {
+  flex: 0 0 280px;
+  width: 280px;
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  aspect-ratio: 2 / 3;
+  border-radius: 12px;
+  background: #f2ecdd;
+  border: 1px solid var(--hairline);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.studio-char-detail-info {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.studio-char-detail-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.studio-char-detail-info .markdown {
+  font-size: 0.9643rem;
+  line-height: 1.85;
+  max-width: none;
+}
+.studio-char-detail-info .markdown h1 { display: none; }
+
+@media (max-width: 1023px) {
+  .studio-char-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .studio-char-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .studio-char-search { width: 100%; }
+  .studio-char-detail-body {
+    flex-direction: column;
+    align-items: center;
+    padding: 14px;
+    gap: 14px;
+  }
+  .studio-char-detail-art {
+    flex: none;
+    position: static;
+    width: 220px;
+    height: 330px;
+    margin: 0 auto;
+  }
+  .studio-char-detail-info {
+    flex: none;
+    width: 100%;
+  }
+}
+
 /* 新建作品弹窗：宽幅清爽排版，尽量一屏直达底部操作 */
 .studio-modal {
   width: 680px;

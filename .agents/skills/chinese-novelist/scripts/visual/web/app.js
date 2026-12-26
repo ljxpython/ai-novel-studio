@@ -1,9 +1,9 @@
-import { renderMarkdown } from './markdown.js?v=20261226p7';
-import { extractReadingContent, extractSection } from './documents.js?v=20261226p7';
-import { shelf, navigation, sidebarBooks, bookHeader, empty, progress, href, viewNames, tabViews, docSubTabs, docSubs, summaryCoverage, tocChapters } from './views.js?v=20261226p7';
-import { controls, enhanceDocument, applyTypography, applyReaderFont, applyUiFont, applyUiTypography, applyReaderIndent, readPreference, writePreference, configurePreferenceScope, clearPreferences, TYPOGRAPHY } from './reader.js?v=20261226p7';
-import { settingsRail, workspacePanel, typographyPanel, workspaceFooter, settingsHead, clientPreferences, editablePayload, chipHtml, addButtonHtml } from './settings.js?v=20261226p7';
-import { reportView, reportLoading } from './report.js?v=20261226p7';
+import { renderMarkdown } from './markdown.js?v=20261226p9';
+import { extractReadingContent, extractSection } from './documents.js?v=20261226p9';
+import { shelf, navigation, sidebarBooks, bookHeader, empty, progress, href, viewNames, tabViews, docSubTabs, docSubs, summaryCoverage, tocChapters } from './views.js?v=20261226p9';
+import { controls, enhanceDocument, applyTypography, applyReaderFont, applyUiFont, applyUiTypography, applyReaderIndent, readPreference, writePreference, configurePreferenceScope, clearPreferences, TYPOGRAPHY } from './reader.js?v=20261226p9';
+import { settingsRail, workspacePanel, typographyPanel, workspaceFooter, settingsHead, clientPreferences, editablePayload, chipHtml, addButtonHtml } from './settings.js?v=20261226p9';
+import { reportView, reportLoading } from './report.js?v=20261226p9';
 
 const q=selector=>document.querySelector(selector);
 let snapshot={projects:[],warnings:[],version:''},current=null,requestNumber=0,controller=null,events=null,refreshPromise=null;

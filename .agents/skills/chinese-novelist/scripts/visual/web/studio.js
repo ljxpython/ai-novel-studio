@@ -59,6 +59,12 @@ const state = {
   pipelineData: null,
   pipelineProjectId: null,
   activeStageId: null,
+  charViewMode: 'gallery', // 'gallery' | 'raw'
+  charFilter: 'all', // 'all' | 'avatar' | 'core'
+  charQuery: '',
+  charData: null,
+  charProjectId: null,
+  activeCharName: null,
   reviews: [],
   dialogues: { threads: [], unreadCount: 0, openThreads: 0 },
   inboxTasks: [],
@@ -536,6 +542,150 @@ async function loadPipelineData() {
     state.pipelineProjectId = state.projectId;
     mountPipelineBoard();
   } catch {}
+}
+
+async function loadCharactersData() {
+  if (!state.projectId) return;
+  try {
+    state.charData = await apiJson(`/api/studio/projects/${state.projectId}/characters`);
+    state.charProjectId = state.projectId;
+    mountCharacterGallery();
+  } catch {}
+}
+
+function isPeopleDocsRoute() {
+  const r = parseRoute();
+  return Boolean(!state.activePage && r.projectId && ((r.view === 'docs' && (!r.docId || r.docId === 'people')) || r.view === 'people'));
+}
+
+function renderCharGridHtml(data) {
+  const q = state.charQuery.trim().toLowerCase();
+  const list = (data.characters || []).filter((c) => {
+    if (state.charFilter === 'avatar' && !c.avatarUrl) return false;
+    if (state.charFilter === 'core' && c.tier !== 'core') return false;
+    if (q && !(`${c.name} ${c.role} ${c.personality} ${c.signature}`.toLowerCase().includes(q))) return false;
+    return true;
+  });
+  if (!list.length) return '<p class="studio-empty">没有符合筛选条件的角色。</p>';
+  return list.map((c) => {
+    const media = c.avatarUrl
+      ? `<img class="studio-char-img" src="${e(c.avatarUrl)}" alt="${e(c.name)} 全身像" loading="lazy">`
+      : `<div class="studio-char-placeholder" aria-hidden="true"><span class="studio-char-seal">${e(c.name.slice(0, 1))}</span><small>${c.tier === 'core' ? '核心待绘' : '待绘立绘'}</small></div>`;
+    const badge = c.appearances > 0 ? `<span class="studio-char-count">${c.appearances} 章</span>` : '';
+    const sub = c.role || c.personality || '暂无简介';
+    return `
+      <button type="button" class="studio-char-card${c.avatarUrl ? ' has-art' : ''}" data-studio-act="open-char" data-name="${e(c.name)}">
+        <div class="studio-char-frame">${media}${badge}</div>
+        <div class="studio-char-meta">
+          <div class="studio-char-name-row"><strong>${e(c.name)}</strong>${c.tier === 'core' ? '<span class="studio-char-tier">核心</span>' : ''}</div>
+          <p class="studio-char-role">${e(sub)}</p>
+        </div>
+      </button>
+    `;
+  }).join('');
+}
+
+function mountCharacterGallery() {
+  const content = document.getElementById('content');
+  if (!content) return;
+  const article = content.querySelector(':scope > article.markdown');
+  const existing = document.getElementById('studio-char-wrap');
+  if (!isPeopleDocsRoute() || !article) {
+    existing?.remove();
+    if (article) article.hidden = false;
+    return;
+  }
+  const data = state.charData;
+  if (!data || data.projectId !== state.projectId) return;
+
+  let wrap = existing;
+  if (!wrap) {
+    wrap = document.createElement('section');
+    wrap.id = 'studio-char-wrap';
+    wrap.className = 'studio-char-wrap';
+    article.before(wrap);
+  }
+  const isGallery = state.charViewMode === 'gallery';
+  article.hidden = isGallery;
+  const docToc = content.querySelector(':scope > .doc-toc');
+  if (docToc) docToc.hidden = isGallery;
+  const notice = document.getElementById('document-notice');
+  if (notice && isGallery) notice.hidden = true;
+
+  const filters = [
+    ['all', `全部 ${data.total}`],
+    ['avatar', `已有立绘 ${data.withAvatar}`],
+    ['core', `核心 ${data.coreCount}`],
+  ];
+  wrap.innerHTML = `
+    <div class="studio-char-topbar">
+      <div class="segmented small" role="group" aria-label="人物视图切换">
+        <button type="button" data-studio-act="char-view" data-mode="gallery" aria-pressed="${isGallery}">图鉴画廊</button>
+        <button type="button" data-studio-act="char-view" data-mode="raw" aria-pressed="${!isGallery}">原始档案</button>
+      </div>
+      <span class="studio-char-summary">共 <strong>${data.total}</strong> 位角色 · 已有立绘 <strong>${data.withAvatar}</strong> 位${data.source === 'wiki' ? '（数据来自 wiki/characters/）' : ''}</span>
+    </div>
+    ${isGallery ? `
+      <div class="studio-char-toolbar">
+        <div class="studio-char-filters">
+          ${filters.map(([k, lbl]) => `<button type="button" class="filter-chip" data-studio-act="char-filter" data-filter="${k}" aria-pressed="${state.charFilter === k}">${e(lbl)}</button>`).join('')}
+        </div>
+        <input id="studio-char-search" class="studio-char-search" type="search" placeholder="搜索姓名 / 身份 / 道具" value="${e(state.charQuery)}">
+      </div>
+      <div id="studio-char-grid" class="studio-char-grid">${renderCharGridHtml(data)}</div>
+    ` : ''}
+  `;
+}
+
+function renderCharDetailHtml(c) {
+  const media = c.avatarUrl
+    ? `<img class="studio-char-detail-img" src="${e(c.avatarUrl)}" alt="${e(c.name)} 全身像">`
+    : `<div class="studio-char-placeholder is-large" aria-hidden="true"><span class="studio-char-seal">${e(c.name.slice(0, 1))}</span><small>暂未生成全身像</small></div>`;
+  const rangeText = c.firstChapter ? `首见第 ${c.firstChapter} 章${c.lastChapter && c.lastChapter !== c.firstChapter ? ` · 末见第 ${c.lastChapter} 章` : ''}` : '';
+  const bodyMd = renderWikiMarkdown(c.markdown || '').replace(/\[\[([^\]<>]+)\]\]/g, (_, n) => `<button type="button" class="studio-wikilink" data-studio-act="open-char" data-name="${e(n)}">${e(n)}</button>`);
+  return `
+    <div class="studio-char-detail-head">
+      <div>
+        <h2>${e(c.name)}${c.tier === 'core' ? ' <span class="studio-char-tier">核心</span>' : ''}</h2>
+        <p class="studio-modal-desc" style="margin:0">${c.appearances > 0 ? `出场 ${c.appearances} 章` : '设定角色'}${rangeText ? ` · ${e(rangeText)}` : ''}</p>
+      </div>
+      <button type="button" class="ghost-btn" data-studio-act="close-char-modal">关闭</button>
+    </div>
+    <div class="studio-char-detail-body">
+      <div class="studio-char-detail-art">${media}</div>
+      <div class="studio-char-detail-info">
+        <div class="markdown">${bodyMd}</div>
+      </div>
+    </div>
+  `;
+}
+
+function openCharModal(name) {
+  const data = state.charData;
+  if (!data?.characters?.length) return;
+  const ch = data.characters.find((x) => x.name === name);
+  if (!ch) {
+    toast(`暂未收录「${name}」的独立人物卡`);
+    return;
+  }
+  state.activeCharName = name;
+  let dlg = document.getElementById('studio-char-dialog');
+  if (!dlg) {
+    dlg = document.createElement('dialog');
+    dlg.id = 'studio-char-dialog';
+    dlg.className = 'studio-char-dialog';
+    document.body.appendChild(dlg);
+  }
+  dlg.innerHTML = renderCharDetailHtml(ch);
+  // 将详情中的 [[角色名]] 与普通 Wiki 链接也绑定到卡片切换
+  dlg.querySelectorAll('.studio-wikilink').forEach((btn) => {
+    const label = btn.textContent.trim();
+    if (data.characters.some((x) => x.name === label)) {
+      btn.dataset.studioAct = 'open-char';
+      btn.dataset.name = label;
+    }
+  });
+  if (!dlg.open) dlg.showModal();
 }
 
 function renderDrawerBody() {
@@ -1134,6 +1284,7 @@ async function syncAll() {
   renderDrawer();
   if (state.activePage) await loadPageData();
   else if (parseRoute().view === 'progress' && state.projectId) await loadPipelineData();
+  else if (isPeopleDocsRoute() && state.projectId) await loadCharactersData();
 }
 
 function bindEvents() {
@@ -1147,6 +1298,7 @@ function bindEvents() {
       mountReaderActions();
       markLongParagraphs();
       mountPipelineBoard();
+      mountCharacterGallery();
     }, 60);
   };
   const headerEl = document.getElementById('book-header');
@@ -1167,6 +1319,11 @@ function bindEvents() {
       state.pipelineData = null;
       state.activeStageId = null;
     }
+    if (parseRoute().projectId !== state.charProjectId) {
+      state.charData = null;
+      state.charQuery = '';
+      state.charFilter = 'all';
+    }
     syncAll();
   });
 
@@ -1185,6 +1342,13 @@ function bindEvents() {
     box.querySelectorAll('.studio-select-opt').forEach((o) => { o.hidden = false; });
   });
   document.addEventListener('input', (event) => {
+    const charSearch = event.target.closest?.('#studio-char-search');
+    if (charSearch) {
+      state.charQuery = charSearch.value;
+      const grid = document.getElementById('studio-char-grid');
+      if (grid && state.charData) grid.innerHTML = renderCharGridHtml(state.charData);
+      return;
+    }
     const comboInput = event.target.closest?.('.studio-combobox input[name="genre"]');
     if (!comboInput) return;
     const box = comboInput.closest('.studio-combobox');
@@ -1409,6 +1573,24 @@ function bindEvents() {
       }
       if (act === 'close-diff-modal') {
         document.getElementById('studio-diff-dialog')?.close();
+        return;
+      }
+      if (act === 'char-view') {
+        state.charViewMode = actEl.dataset.mode === 'raw' ? 'raw' : 'gallery';
+        mountCharacterGallery();
+        return;
+      }
+      if (act === 'char-filter') {
+        state.charFilter = actEl.dataset.filter || 'all';
+        mountCharacterGallery();
+        return;
+      }
+      if (act === 'open-char') {
+        openCharModal(actEl.dataset.name);
+        return;
+      }
+      if (act === 'close-char-modal') {
+        document.getElementById('studio-char-dialog')?.close();
         return;
       }
       if (act === 'pick-stage') {

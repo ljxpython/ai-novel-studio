@@ -270,6 +270,145 @@ async function readBookPipeline(projectId, resolved) {
   };
 }
 
+const AVATAR_EXTS = [
+  ['.png', 'image/png'],
+  ['.webp', 'image/webp'],
+  ['.jpg', 'image/jpeg'],
+  ['.jpeg', 'image/jpeg'],
+];
+
+async function findCharacterAvatar(projectDir, name) {
+  const safeName = String(name || '').trim();
+  if (!safeName || /[\\/\0]|\.\./.test(safeName)) return null;
+  const dir = path.join(projectDir, 'avatars');
+  if (!(await fileExists(dir))) return null;
+  for (const [ext, mime] of AVATAR_EXTS) {
+    const full = assertInside(dir, path.join(dir, `${safeName}${ext}`));
+    if (await fileExists(full)) return { file: `${safeName}${ext}`, path: full, mime };
+  }
+  return null;
+}
+
+function pickFieldLine(md, keys) {
+  const re = new RegExp(`^-\\s*(?:\\*\\*)?(?:${keys.join('|')})(?:\\*\\*)?[：:]\\s*(.+)$`, 'm');
+  const m = md.match(re);
+  return m ? m[1].replace(/\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g, '$1').replace(/\*\*/g, '').trim() : '';
+}
+
+function parsePeopleFallback(md) {
+  const list = [];
+  const parts = String(md || '').split(/\n###\s+/);
+  for (let i = 1; i < parts.length; i += 1) {
+    const block = parts[i];
+    const lines = block.split('\n');
+    const name = (lines[0] || '').trim();
+    if (!name) continue;
+    const body = lines.slice(1).join('\n').trim();
+    list.push({
+      name,
+      status: 'active',
+      firstChapterHint: null,
+      role: pickFieldLine(body, ['身份', '定位', '形态']) || body.split('\n')[0]?.replace(/^-\s*/, '').slice(0, 60) || '',
+      personality: pickFieldLine(body, ['性格核心', '性格']),
+      signature: pickFieldLine(body, ['标志道具', '标志', '佩剑']),
+      markdown: `# ${name}\n\n${body}`,
+      source: '00-人物档案.md',
+    });
+  }
+  return list;
+}
+
+async function readCharactersGallery(projectId, resolved) {
+  const { projectDir } = resolved;
+  const planPath = path.join(projectDir, '02-写作计划.json');
+  const plan = (await fileExists(planPath)) ? await readJson(planPath).catch(() => ({ chapters: [] })) : { chapters: [] };
+  const statsMap = new Map();
+  for (const ch of plan.chapters ?? []) {
+    const num = Number(ch.number ?? ch.chapterNumber);
+    for (const rawName of ch.characters ?? []) {
+      const name = String(rawName || '').trim();
+      if (!name) continue;
+      const cur = statsMap.get(name) || { appearances: 0, firstChapter: null, lastChapter: null };
+      cur.appearances += 1;
+      if (Number.isFinite(num)) {
+        cur.firstChapter = cur.firstChapter === null ? num : Math.min(cur.firstChapter, num);
+        cur.lastChapter = cur.lastChapter === null ? num : Math.max(cur.lastChapter, num);
+      }
+      statsMap.set(name, cur);
+    }
+  }
+
+  let rawChars = [];
+  const wikiCharDir = path.join(projectDir, 'wiki', 'characters');
+  if (await fileExists(wikiCharDir)) {
+    const entries = await fs.readdir(wikiCharDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isFile() || !/\.md$/i.test(entry.name) || entry.name.startsWith('.')) continue;
+      const name = entry.name.replace(/\.md$/i, '');
+      const full = assertInside(wikiCharDir, path.join(wikiCharDir, entry.name));
+      const md = await fs.readFile(full, 'utf8');
+      const fm = md.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+      const fmText = fm ? fm[1] : '';
+      const chMatch = fmText.match(/chapter:\s*(\d+)/);
+      const stMatch = fmText.match(/status:\s*([a-zA-Z_-]+)/);
+      const body = fm ? md.slice(fm[0].length).trim() : md.trim();
+      rawChars.push({
+        name,
+        status: stMatch ? stMatch[1] : 'active',
+        firstChapterHint: chMatch ? Number(chMatch[1]) : null,
+        role: pickFieldLine(body, ['身份', '定位', '形态', '修为(?:（[^）]*）)?', '称号', '职业', '现状(?:（[^）]*）)?']) || body.split('\n').find((l) => l.startsWith('- '))?.replace(/^-\s*/, '').slice(0, 50) || '',
+        personality: pickFieldLine(body, ['性格核心', '性格']),
+        signature: pickFieldLine(body, ['标志道具', '标志', '随身道具', '佩剑', '兵器']),
+        markdown: body,
+        source: `wiki/characters/${entry.name}`,
+      });
+    }
+  }
+
+  if (!rawChars.length) {
+    const peoplePath = path.join(projectDir, '00-人物档案.md');
+    if (await fileExists(peoplePath)) {
+      rawChars = parsePeopleFallback(await fs.readFile(peoplePath, 'utf8'));
+    }
+  }
+
+  const characters = [];
+  for (const c of rawChars) {
+    const st = statsMap.get(c.name) || { appearances: 0, firstChapter: c.firstChapterHint, lastChapter: null };
+    const av = await findCharacterAvatar(projectDir, c.name);
+    let avatarVer = '';
+    if (av) {
+      try { avatarVer = String(Math.round((await fs.stat(av.path)).mtimeMs)); } catch {}
+    }
+    characters.push({
+      name: c.name,
+      status: c.status,
+      appearances: st.appearances,
+      firstChapter: st.firstChapter ?? c.firstChapterHint ?? null,
+      lastChapter: st.lastChapter ?? null,
+      tier: st.appearances >= 20 ? 'core' : (st.appearances >= 10 ? 'major' : 'support'),
+      role: c.role || '',
+      personality: c.personality || '',
+      signature: c.signature || '',
+      avatarUrl: av ? `/api/studio/projects/${projectId}/avatars/${encodeURIComponent(c.name)}?v=${avatarVer}` : null,
+      source: c.source,
+      markdown: c.markdown,
+    });
+  }
+
+  characters.sort((a, b) => (b.appearances - a.appearances) || ((a.firstChapter || 9999) - (b.firstChapter || 9999)) || a.name.localeCompare(b.name));
+  const withAvatar = characters.filter((c) => Boolean(c.avatarUrl)).length;
+  const coreCount = characters.filter((c) => c.tier === 'core').length;
+  return {
+    projectId,
+    source: rawChars[0]?.source?.startsWith('wiki/') ? 'wiki' : 'people-md',
+    total: characters.length,
+    withAvatar,
+    coreCount,
+    characters,
+  };
+}
+
 async function readBookmarks(projectDir) {
   const filePath = assertInside(projectDir, path.join(projectDir, 'bookmarks.json'));
   if (!(await fileExists(filePath))) return { schemaVersion: 1, bookmarks: [] };
@@ -970,6 +1109,33 @@ export async function handleStudioRoute({ req, res, url, pathname, catalog, sess
         'Content-Type': cover.mime,
         'Content-Length': data.length,
         'Cache-Control': 'private, max-age=3600',
+      });
+      res.end(req.method === 'HEAD' ? undefined : data);
+      return true;
+    }
+
+    // 9.5 人物图鉴画廊与全身立绘资源
+    const charsMatch = pathname.match(/^\/api\/studio\/projects\/([a-f\d]{20})\/characters$/);
+    if (charsMatch && req.method === 'GET') {
+      const resolved = await resolveProjectDir(catalog, charsMatch[1]);
+      if (!resolved) { json(404, { error: '作品不存在' }); return true; }
+      json(200, await readCharactersGallery(charsMatch[1], resolved));
+      return true;
+    }
+
+    const avatarMatch = pathname.match(/^\/api\/studio\/projects\/([a-f\d]{20})\/avatars\/([^/]+)$/);
+    if (avatarMatch && (req.method === 'GET' || req.method === 'HEAD')) {
+      const resolved = await resolveProjectDir(catalog, avatarMatch[1]);
+      if (!resolved) { json(404, { error: '作品不存在' }); return true; }
+      let charName = '';
+      try { charName = decodeURIComponent(avatarMatch[2]); } catch { json(400, { error: '无效角色名' }); return true; }
+      const av = await findCharacterAvatar(resolved.projectDir, charName);
+      if (!av) { json(404, { error: '该角色暂无立绘' }); return true; }
+      const data = await fs.readFile(av.path);
+      res.writeHead(200, {
+        'Content-Type': av.mime,
+        'Content-Length': data.length,
+        'Cache-Control': 'private, max-age=86400',
       });
       res.end(req.method === 'HEAD' ? undefined : data);
       return true;

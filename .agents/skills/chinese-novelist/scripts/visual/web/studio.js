@@ -40,7 +40,8 @@ const state = {
   projectId: null,
   chapterNumber: null,
   projectStatus: null,
-  activePage: null, // null | 'ledger' | 'collab'
+  activePage: null, // null | 'overview' | 'ledger' | 'collab'
+  overviewData: null,
   collabTab: 'dialogues', // 'dialogues' | 'inbox'
   ledgerTab: 'foreshadow', // 'foreshadow' | 'rules' | 'wiki'
   drawerOpen: false,
@@ -187,6 +188,22 @@ async function resolveCurrentContext() {
   return route;
 }
 
+function mountHeaderOverviewButton() {
+  const row = document.querySelector('#book-header .book-title-row');
+  if (!row || !state.projectId) return;
+  let btn = row.querySelector('.studio-ov-btn');
+  if (!btn) {
+    btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ghost-btn studio-ov-btn';
+    btn.dataset.studioAct = 'open-page';
+    btn.dataset.page = 'overview';
+    btn.textContent = '扉页';
+    row.appendChild(btn);
+  }
+  btn.setAttribute('aria-pressed', String(state.activePage === 'overview'));
+}
+
 function mountSidebarNewButton() {
   if (document.getElementById('studio-side-new')) return;
   const wsBtn = document.getElementById('workspace-label');
@@ -216,15 +233,19 @@ function mountNavTabs() {
   for (const { el: nav, isMobile } of targets) {
     if (!nav || !state.projectId) continue;
     if (!isMobile && nav.hidden) continue;
-    // 手机底栏缩短原版四字标签为两字，保证 6 项在 375px 单行美观不挤
+    // 手机底栏：把容易误跳沉浸阅读的「正文」改为「扉页」（想看哪章直接在「进度」里点具体章节，或从扉页点继续阅读）
     if (isMobile) {
       const shortMap = { progress: '进度', read: '正文', docs: '资料', report: '报告' };
       nav.querySelectorAll('a.view-tab[data-view]').forEach((a) => {
+        if (a.dataset.view === 'read') {
+          a.hidden = true;
+          return;
+        }
         const short = shortMap[a.dataset.view];
         if (short && a.textContent !== short) a.textContent = short;
       });
     }
-    if (nav.dataset.studioSig === sig && nav.querySelectorAll('.studio-nav-tab').length === 2) {
+    if (nav.dataset.studioSig === sig && nav.querySelectorAll('.studio-nav-tab').length === (isMobile ? 3 : 2)) {
       if (state.activePage) {
         nav.querySelectorAll('a.view-tab[aria-current="page"]').forEach((a) => a.removeAttribute('aria-current'));
       }
@@ -232,6 +253,17 @@ function mountNavTabs() {
     }
     nav.dataset.studioSig = sig;
     nav.querySelectorAll('.studio-nav-tab').forEach((el) => el.remove());
+
+    if (isMobile) {
+      const ovBtn = document.createElement('button');
+      ovBtn.type = 'button';
+      ovBtn.className = 'view-tab studio-nav-tab';
+      ovBtn.dataset.studioAct = 'open-page';
+      ovBtn.dataset.page = 'overview';
+      ovBtn.textContent = '扉页';
+      if (state.activePage === 'overview') ovBtn.setAttribute('aria-current', 'page');
+      nav.prepend(ovBtn);
+    }
 
     const ledgerBtn = document.createElement('button');
     ledgerBtn.type = 'button';
@@ -278,6 +310,14 @@ function mountReaderActions() {
     '<button type="button" class="ghost-btn" data-studio-act="export">导出</button>',
   ].join('');
   if (group.innerHTML !== nextHtml) group.innerHTML = nextHtml;
+  // 同步手机沉浸阅读态顶栏按钮状态
+  const mLock = document.querySelector('.m-reader-top [data-studio-act="lock"]');
+  if (mLock) {
+    mLock.textContent = locked ? '已锁定' : '锁定';
+    mLock.classList.toggle('is-locked', locked);
+  }
+  const mCheck = document.querySelector('.m-reader-top [data-studio-act="toggle-drawer"]');
+  if (mCheck) mCheck.textContent = openRev ? `检查·${openRev}` : '检查';
 }
 
 function markLongParagraphs() {
@@ -406,6 +446,68 @@ function renderActivePage() {
   if (!content) return;
   if (docTabs) docTabs.hidden = true;
   content.classList.remove('reading');
+
+  if (state.activePage === 'overview') {
+    const ov = state.overviewData;
+    if (!ov) {
+      content.innerHTML = '<section class="studio-page"><p class="studio-empty">正在读取作品扉页…</p></section>';
+      return;
+    }
+    const fmtWords = (n) => (n >= 10000 ? `${(n / 10000).toFixed(1)} 万字` : `${n} 字`);
+    const fsVal = ov.foreshadow ? `${ov.foreshadow.resolved}/${ov.foreshadow.total}` : '—';
+    const fsSub = ov.foreshadow
+      ? (ov.foreshadow.open === 0 ? '全部闭环' : `进行中 ${ov.foreshadow.open}`)
+      : '未建账本';
+    const coverHtml = ov.coverUrl
+      ? `<img class="studio-ov-cover-img" src="${e(ov.coverUrl)}" alt="${e(ov.title)} 封面">`
+      : `<div class="studio-ov-cover-fallback" aria-hidden="true"><span class="studio-ov-seal">書</span><strong>${e(ov.title.slice(0, 12))}</strong></div>`;
+    const tagsHtml = (ov.tags || []).map((t) => `<span class="studio-ov-tag">${e(t)}</span>`).join('');
+    const bgStyle = ov.coverUrl ? ` style="--ov-cover:url('${e(ov.coverUrl)}')"` : '';
+    const contractHtml = ov.coreContract
+      ? `<div class="studio-panel studio-ov-card"><p class="studio-panel-title">北极星核心契约</p><p class="studio-ov-text">${e(ov.coreContract)}</p></div>`
+      : '';
+    const charsHtml = (ov.protagonist || ov.goldenFinger)
+      ? `<div class="studio-ov-grid-2">
+          ${ov.protagonist ? `<div class="studio-panel studio-ov-card"><p class="studio-panel-title">主角档案</p><p class="studio-ov-text">${e(ov.protagonist)}</p></div>` : ''}
+          ${ov.goldenFinger ? `<div class="studio-panel studio-ov-card"><p class="studio-panel-title">核心机制</p><p class="studio-ov-text">${e(ov.goldenFinger)}</p></div>` : ''}
+        </div>`
+      : '';
+    const readHref = `#/projects/${encodeURIComponent(state.projectId)}/read`;
+    const progHref = `#/projects/${encodeURIComponent(state.projectId)}/progress`;
+    content.innerHTML = `
+      <section class="studio-page studio-ov-page">
+        <div class="studio-ov-hero${ov.coverUrl ? ' has-cover' : ''}"${bgStyle}>
+          <div class="studio-ov-hero-bg" aria-hidden="true"></div>
+          <div class="studio-ov-hero-inner">
+            <div class="studio-ov-cover">${coverHtml}</div>
+            <div class="studio-ov-meta">
+              <div class="studio-ov-stage-row">
+                <span class="studio-chip ${ov.stage === '已完结' ? 'resolved' : 'open'}">${e(ov.stage)}</span>
+                ${ov.updatedAt ? `<span class="studio-ov-date">更新于 ${e(ov.updatedAt.slice(0, 10))}</span>` : ''}
+              </div>
+              <h2 class="studio-ov-title">${e(ov.title)}</h2>
+              <div class="studio-ov-tags">${tagsHtml}</div>
+              <div class="studio-ov-actions">
+                <a class="studio-solid-btn" href="${readHref}">${ov.writtenChapters > 0 ? '继续阅读' : '开始阅读'}</a>
+                <a class="ghost-btn" href="${progHref}">查看目录</a>
+                <button type="button" class="ghost-btn" data-studio-act="ov-open-ledger">伏笔账本</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="studio-tile-grid cols-4 studio-ov-stats">
+          ${statTile('篇幅', `${ov.writtenChapters}/${ov.totalChapters} 章`, `定稿率 ${ov.completionRate}%`, ov.completionRate >= 100 ? 'ok' : '')}
+          ${statTile('总字数', fmtWords(ov.totalWords), `每章≥${ov.minWordsPerChapter}字`)}
+          ${statTile('伏笔闭环', fsVal, fsSub, ov.foreshadow && ov.foreshadow.open === 0 ? 'ok' : '')}
+          ${statTile('状态', ov.stage, ov.writtenChapters === ov.finalizedChapters ? '全部已定稿' : `已定稿 ${ov.finalizedChapters} 章`)}
+        </div>
+        ${ov.premise ? `<div class="studio-panel studio-ov-card"><p class="studio-panel-title">作品简介</p><p class="studio-ov-text">${e(ov.premise)}</p></div>` : ''}
+        ${contractHtml}
+        ${charsHtml}
+      </section>
+    `;
+    return;
+  }
 
   if (state.activePage === 'collab') {
     const bookRel = state.projectStatus?.relativePath || '';
@@ -812,7 +914,9 @@ async function loadDrawerData() {
 async function loadPageData() {
   if (!state.projectId || !state.activePage) return;
   try {
-    if (state.activePage === 'collab') {
+    if (state.activePage === 'overview') {
+      state.overviewData = await apiJson(`/api/studio/projects/${state.projectId}/overview`);
+    } else if (state.activePage === 'collab') {
       if (state.collabTab === 'dialogues') {
         state.dialogues = await apiJson(`/api/studio/projects/${state.projectId}/dialogues`);
       } else {
@@ -834,6 +938,7 @@ async function loadPageData() {
 async function syncAll() {
   mountSidebarNewButton();
   await resolveCurrentContext();
+  mountHeaderOverviewButton();
   mountNavTabs();
   mountReaderActions();
   markLongParagraphs();
@@ -847,11 +952,14 @@ function bindEvents() {
     clearTimeout(patchTimer);
     patchTimer = setTimeout(() => {
       mountSidebarNewButton();
+      mountHeaderOverviewButton();
       mountNavTabs();
       mountReaderActions();
       markLongParagraphs();
     }, 60);
   };
+  const headerEl = document.getElementById('book-header');
+  if (headerEl) new MutationObserver(scheduleMount).observe(headerEl, { childList: true });
   const navEl = document.getElementById('navigation');
   const mobileNavEl = document.getElementById('mobile-tabs');
   const contentEl = document.getElementById('content');
@@ -996,11 +1104,21 @@ function bindEvents() {
       }
       if (act === 'new-book') { await ensureMeta(); openNewBookModal(); return; }
       if (act === 'close-modal') { document.getElementById('studio-new-book-dialog')?.close(); return; }
+      if (act === 'ov-open-ledger' && state.projectId) {
+        state.activePage = 'ledger';
+        state.ledgerTab = 'foreshadow';
+        mountHeaderOverviewButton();
+        mountNavTabs();
+        await loadPageData();
+        return;
+      }
       if (act === 'open-page' && state.projectId) {
         state.activePage = actEl.dataset.page;
         state.drawerOpen = false;
         state.wikiPage = null;
+        document.documentElement.classList.remove('reader-immersive', 'reader-chrome-open');
         renderDrawer();
+        mountHeaderOverviewButton();
         mountNavTabs();
         await loadPageData();
         return;

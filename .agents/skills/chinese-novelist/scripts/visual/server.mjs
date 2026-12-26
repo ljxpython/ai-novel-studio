@@ -8,9 +8,10 @@ import { execFile } from 'node:child_process';
 import { idFor } from './paths.mjs';
 import { savePreferences } from './preferences.mjs';
 import { handleStudioRoute } from './studio-addon.mjs';
+import { createStudioAuth } from './studio-auth.mjs';
 
 const webRoot = new URL('./web/', import.meta.url);
-const staticFiles = new Set(['index.html', 'styles.css', 'studio.css', 'studio.js', 'manifest.json', 'boot.js', 'app.js', 'views.js', 'reader.js', 'settings.js', 'report.js', 'markdown.js', 'documents.js', 'favicon.svg', 'vendor/markdown-it.min.js', 'vendor/purify.min.js']);
+const staticFiles = new Set(['index.html', 'styles.css', 'studio.css', 'studio.js', 'login.js', 'manifest.json', 'boot.js', 'app.js', 'views.js', 'reader.js', 'settings.js', 'report.js', 'markdown.js', 'documents.js', 'favicon.svg', 'vendor/markdown-it.min.js', 'vendor/purify.min.js']);
 const types = { '.png':'image/png', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.gif':'image/gif', '.webp':'image/webp', '.avif':'image/avif' };
 
 /* 目录选择框的 PowerShell 脚本：IFileDialog 的 COM 互操作必须保持 vtable 顺序（IModalWindow::Show 起依次列出）。
@@ -95,6 +96,7 @@ function pickerScript(title, presetPath) {
 export async function startWorkbench({ workspace, port = 0, intervalMs = 1500 }) {
   let catalog = await createCatalog(workspace),generation=0;
   const sessionToken=randomBytes(24).toString('hex');
+  const auth = createStudioAuth();
   const clients = new Set(), sockets = new Set();
   let polling = false, closed = false;
   const composeVersion=()=>idFor(catalog.workspace)+':'+catalog.version;
@@ -109,6 +111,8 @@ export async function startWorkbench({ workspace, port = 0, intervalMs = 1500 })
     const address = server.address();
     const allowed = new Set([`127.0.0.1:${address.port}`, `localhost:${address.port}`]);
     if (!allowed.has(req.headers.host) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) { json(403, {error:'仅允许本地同源访问'}); return; }
+    const reqUrl = new URL(req.url, `http://${req.headers.host}`);
+    if (await auth.handle(req, res, reqUrl.pathname)) return;
     if(req.method==='POST'&&(req.url==='/api/workspaces/open'||req.url==='/api/preferences')){
       const openWorkspace=req.url==='/api/workspaces/open';
       if(req.headers['x-workbench-token']!==sessionToken){json(403,{error:openWorkspace?'工作区切换需要当前会话授权':'保存偏好需要当前会话授权'});return;}

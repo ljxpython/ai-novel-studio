@@ -36,6 +36,97 @@ function assertInside(baseDir, targetPath) {
   return resolvedTarget;
 }
 
+const COVER_FILES = [
+  ['cover.png', 'image/png'],
+  ['cover.jpg', 'image/jpeg'],
+  ['cover.jpeg', 'image/jpeg'],
+  ['cover.webp', 'image/webp'],
+];
+
+async function findProjectCover(projectDir) {
+  for (const [name, mime] of COVER_FILES) {
+    const full = assertInside(projectDir, path.join(projectDir, name));
+    if (await fileExists(full)) return { name, path: full, mime };
+  }
+  return null;
+}
+
+async function readBookOverview(projectId, resolved) {
+  const { projectDir, project } = resolved;
+  const bookJsonPath = path.join(projectDir, 'book.json');
+  const bookMeta = (await fileExists(bookJsonPath)) ? await readJson(bookJsonPath) : {};
+  const planPath = path.join(projectDir, '02-写作计划.json');
+  const plan = (await fileExists(planPath)) ? await readJson(planPath) : { chapters: [] };
+  const chapters = plan.chapters ?? [];
+  const totalChapters = Number(bookMeta.targetChapters || project.totalChapters || chapters.length || 0);
+  const writtenChapters = project.chapters.filter((c) => c.exists).length;
+  const finalizedChapters = chapters.filter((c) => c.status === 'finalized' || c.status === 'completed').length;
+  const totalWords = Number(project.actualWords ?? chapters.reduce((s, c) => s + (Number(c.wordCount) || 0), 0));
+  const latestNum = chapters.reduce((m, c) => Math.max(m, Number(c.number ?? c.chapterNumber) || 0), 1);
+
+  const fsPath = path.join(projectDir, '04-伏笔账本.json');
+  const foreshadow = (await fileExists(fsPath))
+    ? checkForeshadowLedger(await readJson(fsPath), latestNum).stats
+    : null;
+
+  let outlineContract = '';
+  let outlinePremise = '';
+  const outlinePath = path.join(projectDir, '01-大纲.md');
+  if (await fileExists(outlinePath)) {
+    const md = await fs.readFile(outlinePath, 'utf8');
+    const cc = md.match(/##\s*核心契约\s*\n+([\s\S]*?)(?:\n##\s|$)/);
+    if (cc) outlineContract = cc[1].trim();
+    const intro = md.match(/##\s*(?:简介|故事简介|一句话卖点)\s*\n+([\s\S]*?)(?:\n##\s|$)/);
+    if (intro) outlinePremise = intro[1].trim();
+  }
+
+  const cover = await findProjectCover(projectDir);
+  const isCompleted = totalChapters > 0 && finalizedChapters >= totalChapters;
+  const tags = [
+    bookMeta.genre || project.genre,
+    bookMeta.audience,
+    bookMeta.pov,
+    bookMeta.platform,
+    bookMeta.styleName,
+  ].filter(Boolean);
+  if (typeof bookMeta.subGenre === 'string' && bookMeta.subGenre.trim()) {
+    for (const t of bookMeta.subGenre.split(/[·、,，/]+/).map((s) => s.trim()).filter(Boolean)) {
+      if (!tags.includes(t)) tags.push(t);
+    }
+  }
+
+  return {
+    projectId,
+    title: bookMeta.title || project.title || path.basename(projectDir),
+    genre: bookMeta.genre || project.genre || '',
+    tags: tags.slice(0, 7),
+    stage: isCompleted ? '已完结' : (writtenChapters > 0 ? '连载中' : '筹备中'),
+    totalChapters,
+    writtenChapters,
+    finalizedChapters,
+    totalWords,
+    completionRate: totalChapters > 0 ? Math.round((finalizedChapters / totalChapters) * 100) : 0,
+    minWordsPerChapter: Number(bookMeta.minWordsPerChapter || project.minWordsPerChapter || 2000),
+    premise: String(bookMeta.premise || outlinePremise || '').trim(),
+    coreContract: String(bookMeta.coreContract || outlineContract || '').trim(),
+    protagonist: String(bookMeta.protagonist || '').trim(),
+    goldenFinger: String(bookMeta.goldenFinger || '').trim(),
+    coverUrl: cover ? `/api/studio/projects/${projectId}/cover?v=${encodeURIComponent(cover.name)}` : null,
+    foreshadow,
+    updatedAt: project.updatedAt || null,
+  };
+}
+
+async function readBookmarks(projectDir) {
+  const filePath = assertInside(projectDir, path.join(projectDir, 'bookmarks.json'));
+  if (!(await fileExists(filePath))) return { schemaVersion: 1, bookmarks: [] };
+  const data = await readJson(filePath);
+  return {
+    schemaVersion: 1,
+    bookmarks: Array.isArray(data?.bookmarks) ? data.bookmarks : [],
+  };
+}
+
 async function listWikiFiles(projectDir) {
   const wikiDir = path.join(projectDir, 'wiki');
   if (!(await fileExists(wikiDir))) return [];
@@ -693,6 +784,90 @@ export async function handleStudioRoute({ req, res, url, pathname, catalog, sess
         'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(baseName)}`,
       });
       res.end(txt);
+      return true;
+    }
+
+    // 9. 作品概览扉页与封面图片
+    const ovMatch = pathname.match(/^\/api\/studio\/projects\/([a-f\d]{20})\/overview$/);
+    if (ovMatch && req.method === 'GET') {
+      const resolved = await resolveProjectDir(catalog, ovMatch[1]);
+      if (!resolved) { json(404, { error: '作品不存在' }); return true; }
+      json(200, await readBookOverview(ovMatch[1], resolved));
+      return true;
+    }
+
+    const coverMatch = pathname.match(/^\/api\/studio\/projects\/([a-f\d]{20})\/cover$/);
+    if (coverMatch && (req.method === 'GET' || req.method === 'HEAD')) {
+      const resolved = await resolveProjectDir(catalog, coverMatch[1]);
+      if (!resolved) { json(404, { error: '作品不存在' }); return true; }
+      const cover = await findProjectCover(resolved.projectDir);
+      if (!cover) { json(404, { error: '暂未设置封面' }); return true; }
+      const data = await fs.readFile(cover.path);
+      res.writeHead(200, {
+        'Content-Type': cover.mime,
+        'Content-Length': data.length,
+        'Cache-Control': 'private, max-age=3600',
+      });
+      res.end(req.method === 'HEAD' ? undefined : data);
+      return true;
+    }
+
+    // 8. 轻量书签持久化（books/<书名>/bookmarks.json）
+    const bmMatch = pathname.match(/^\/api\/studio\/projects\/([a-f\d]{20})\/bookmarks$/);
+    if (bmMatch && (req.method === 'GET' || req.method === 'POST')) {
+      const resolved = await resolveProjectDir(catalog, bmMatch[1]);
+      if (!resolved) { json(404, { error: '作品不存在' }); return true; }
+      const bmPath = assertInside(resolved.projectDir, path.join(resolved.projectDir, 'bookmarks.json'));
+      if (req.method === 'GET') {
+        json(200, await readBookmarks(resolved.projectDir));
+        return true;
+      }
+      const body = JSON.parse(await readBody(req, 32 * 1024));
+      const data = await readBookmarks(resolved.projectDir);
+      const action = body.action || 'toggle';
+
+      if (action === 'remove') {
+        const id = String(body.id || '').trim();
+        const chId = String(body.chapterId || '').trim();
+        data.bookmarks = data.bookmarks.filter((b) => (id ? b.id !== id : b.chapterId !== chId));
+        await writeJsonAtomic(bmPath, data);
+        await broadcast();
+        json(200, data);
+        return true;
+      }
+
+      const chapterId = String(body.chapterId || '').trim();
+      const chapterNumber = Number(body.chapterNumber || 0);
+      if (!chapterId && !(chapterNumber > 0)) {
+        json(400, { error: '缺少章节标识' });
+        return true;
+      }
+
+      const existingIdx = data.bookmarks.findIndex((b) => (chapterId ? b.chapterId === chapterId : Number(b.chapterNumber) === chapterNumber));
+      if (action === 'toggle' && existingIdx >= 0) {
+        data.bookmarks.splice(existingIdx, 1);
+        await writeJsonAtomic(bmPath, data);
+        await broadcast();
+        json(200, { ...data, removed: true });
+        return true;
+      }
+
+      const scrollRatio = Math.min(1, Math.max(0, Number(body.scrollRatio || 0)));
+      const item = {
+        id: `bm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        chapterId: chapterId || `ch${padChapter(chapterNumber)}`,
+        chapterNumber: chapterNumber || null,
+        title: String(body.title || '').slice(0, 120),
+        scrollRatio: Math.round(scrollRatio * 1000) / 1000,
+        excerpt: String(body.excerpt || '').trim().slice(0, 120),
+        note: String(body.note || '').trim().slice(0, 200),
+        createdAt: new Date().toISOString(),
+      };
+      if (existingIdx >= 0) data.bookmarks[existingIdx] = { ...data.bookmarks[existingIdx], ...item, id: data.bookmarks[existingIdx].id };
+      else data.bookmarks.unshift(item);
+      await writeJsonAtomic(bmPath, data);
+      await broadcast();
+      json(200, { ...data, added: existingIdx < 0, item });
       return true;
     }
 

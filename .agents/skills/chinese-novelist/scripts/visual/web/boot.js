@@ -5,7 +5,7 @@
     var get=function(key,fallback){try{var v=localStorage.getItem('novel-workbench:'+key);return v===null?fallback:JSON.parse(v);}catch(e){return fallback;}};
     var root=document.documentElement;
     var appearance=get('appearance',null);
-    if(['light','dark','paper'].indexOf(appearance)<0)appearance=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
+    if(['light','dark','paper','ivory','wheat','sage'].indexOf(appearance)<0)appearance=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
     root.dataset.appearance=appearance;
     var uiFont=get('uiFont','kai');
     root.dataset.uiFont=['kai','song','hei','system'].indexOf(uiFont)>-1?uiFont:'kai';
@@ -18,4 +18,17 @@
     root.dataset.readerIndent=get('readerIndent',true)===false?'false':'true';
     if(innerWidth>=1024&&get('sidebarCollapsed',false))root.classList.add('sidebar-collapsed');
   }catch(e){/* 偏好不可读时按默认渲染 */}
+  /* 移动端异常兜底：避免旧版缓存或未知浏览器报错时变成哑巴纯白屏 */
+  var showFatal=function(msg){
+    try{
+      var el=document.getElementById('content');
+      if(el&&el.innerText.indexOf('正在读取')>-1){
+        el.innerHTML='<div style="padding:36px 20px;text-align:center;line-height:1.7;color:#5c5c5a"><p style="font-size:16px;color:#1b1b1a;margin:0 0 8px">页面载入遇到异常</p><p style="font-size:13px;word-break:break-all;margin:0 0 14px">'+String(msg||'未知错误').replace(/[<>&"]/g,'')+'</p><button id="boot-reload-btn" type="button" style="padding:8px 18px;border:1px solid #d5c9ae;border-radius:6px;background:#faf6ea;color:#1b1b1a">重新载入</button></div>';
+        var btn=document.getElementById('boot-reload-btn');
+        if(btn)btn.addEventListener('click',function(){location.reload();});
+      }
+    }catch(err){}
+  };
+  window.addEventListener('error',function(ev){showFatal(ev&&ev.message);});
+  window.addEventListener('unhandledrejection',function(ev){showFatal(ev&&ev.reason&&ev.reason.message||ev&&ev.reason);});
 })();

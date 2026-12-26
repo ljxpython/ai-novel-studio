@@ -59,9 +59,11 @@ function rhythmBlock(rhythm, minimum) {
   }).join('');
   return `<section class="report-section" aria-label="节奏与对话">
     <header class="report-head"><h2>节奏与对话</h2><p class="report-hint">一格一章${minimum ? `；红线=门槛 ${number(minimum)} 字` : ''}，下条为对话占比、越浓越高，悬停看数值</p></header>
-    <div class="rhythm-chart" role="img" aria-label="各章字数与对话占比">${chart}${minimum ? `<span class="rhythm-min" style="bottom:${Math.round(minimum / max * 100)}%" aria-hidden="true"></span>` : ''}</div>
-    <div class="dialogue-strip" aria-hidden="true">${dialogue}</div>
-    <div class="rhythm-axis">${labels}</div>
+    <div class="rhythm-scroll">
+      <div class="rhythm-chart" role="img" aria-label="各章字数与对话占比">${chart}${minimum ? `<span class="rhythm-min" style="bottom:${Math.round(minimum / max * 100)}%" aria-hidden="true"></span>` : ''}</div>
+      <div class="dialogue-strip" aria-hidden="true">${dialogue}</div>
+      <div class="rhythm-axis">${labels}</div>
+    </div>
   </section>`;
 }
 

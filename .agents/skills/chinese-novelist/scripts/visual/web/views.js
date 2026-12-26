@@ -91,12 +91,14 @@ export function summaryCoverage(project){
 const repairFilters={needs_sync:'状态待同步',summary_missing:'缺少摘要',word_fail:'字数不足'};
 const matches=(c,key)=>key==='all'||(key==='completed'?(stateOf(c)==='completed'||stateOf(c)==='finalized'):key==='repair'?needsRepair(c):key==='needs_sync'?stateOf(c)==='needs_sync':key==='summary_missing'?c.recordedStatus==='completed'&&c.summarySource==='missing':key==='word_fail'?c.actualWordCountPass===false:stateOf(c)===key);
 
-export function progress(project,filter='all',changedDocs=null,page=1,pageSize=10,markId=null){
+export function progress(project,filter='all',changedDocs=null,page=1,pageSize=50,markId=null,order='asc'){
   const filters={all:'全部',pending:'规划中',in_progress:'写作中',validating:'校验中',repair:'需修复',completed:'已完成'};
-  const selected=project.chapters.filter(c=>matches(c,filter));
+  const filtered=project.chapters.filter(c=>matches(c,filter));
+  const selected=order==='desc'?[...filtered].reverse():filtered;
   const repairSelected=filter==='repair'||Object.hasOwn(repairFilters,filter);
   const {page:at,pages,visible}=paginate(selected,page,pageSize);
   const legend=Object.entries(filters).map(([key,label],i)=>`${i>1?'<i class="filter-arrow" aria-hidden="true">→</i>':''}<button class="filter-chip"${key!=='all'?` data-state="${key==='repair'?'failed':key}"`:''} data-status-filter="${key}" aria-pressed="${key===filter}">${label} <span class="count">${project.chapters.filter(c=>matches(c,key)).length}</span></button>`).join('');
+  const orderTools=`<span class="progress-tools">${markId?`<button type="button" class="filter-chip" data-progress-locate="1">定位当前</button>`:''}<button type="button" class="filter-chip" data-progress-order="${order==='desc'?'asc':'desc'}">${order==='desc'?'倒序 ↓':'正序 ↑'}</button></span>`;
   /* 质检子筛选：选中需修复时出现；任一质检项有计数时也常驻露出，避免藏在二级入口里 */
   const repairCounts=Object.fromEntries(Object.entries(repairFilters).map(([key])=>[key,project.chapters.filter(c=>matches(c,key)).length]));
   const showRepairRow=repairSelected||Object.values(repairCounts).some(n=>n>0);
@@ -110,7 +112,7 @@ export function progress(project,filter='all',changedDocs=null,page=1,pageSize=1
     return `<div class="chapter-row${repair?' repair':''}${changedDocs?.has(c.id)?' pulse':''}" data-state="${e(st)}">${title}<span class="ch-status" data-state="${e(st)}" title="${e(statusTitles[st]||st)}"><i class="dot" data-state="${e(st)}" aria-hidden="true"></i>${e(statusNames[st]||st)}</span><span class="ch-words">${c.actualWordCount===null||c.actualWordCount===undefined?'—':number(c.actualWordCount)+' 字'}</span>${c.syncIssues?.length?`<p class="ch-warn">${e(c.syncIssues.join('；'))}</p>`:''}</div>`;
   }).join('');
   const meta=filter!=='all'&&!Object.hasOwn(repairFilters,filter)?`<p class="row-meta">已筛选 ${selected.length} / ${project.chapters.length} 章</p>`:'';
-  return `<section class="progress-view" aria-label="章节进度"><div class="filter-row" role="group" aria-label="按状态筛选章节">${legend}</div>${repairRow}${meta}<div class="chapter-list">${rows||'<p class="empty">没有符合条件的章节。</p>'}</div>${pager}</section>`;
+  return `<section class="progress-view" aria-label="章节进度"><div class="filter-row" role="group" aria-label="按状态筛选章节">${legend}${orderTools}</div>${repairRow}${meta}<div class="chapter-list">${rows||'<p class="empty">没有符合条件的章节。</p>'}</div>${pager}</section>`;
 }
 
 export function shelf(projects,warnings=[],page=1,reading=null,changedProjects=null){

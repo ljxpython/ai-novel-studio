@@ -265,6 +265,7 @@ npm run test:wiki
 - [120 万字长篇分阶段防偏移运行协议（LONG_FORM_120W_PROTOCOL.md）](./docs/LONG_FORM_120W_PROTOCOL.md)
 - [架构与实施方案（PLAN.md）](./docs/PLAN.md)
 - [异步对话信箱与远端部署规划（ASYNC_DIALOGUE_AND_REMOTE.md）](./docs/ASYNC_DIALOGUE_AND_REMOTE.md)
+- [移动端沉浸阅读器与作品页优化方案（MOBILE_READER_OPTIMIZATION_PLAN.md）](./docs/MOBILE_READER_OPTIMIZATION_PLAN.md)
 - [Agent 协作规则（AGENTS.md）](./AGENTS.md)
 
 ---

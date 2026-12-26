@@ -1029,18 +1029,16 @@ html.studio-mobile-preview #content p {
 }
 
 @media (max-width: 640px) {
-  /* 手机本身就是竖屏，隐藏无意义的「竖屏」按钮，顶栏清爽单行 */
+  /* 手机本身就是竖屏，隐藏无意义的「竖屏」按钮，4 个操作按钮（锁定/检查/导出/排版）整齐排成一行 */
   .studio-reader-actions [data-studio-act="mobile"] { display: none; }
   .studio-reader-actions {
-    width: 100%;
-    justify-content: flex-start;
-    gap: 6px;
-    margin-top: 4px;
+    display: contents;
   }
   .studio-reader-actions .ghost-btn {
-    flex: 1 1 auto;
-    min-height: 38px;
-    padding: 4px 8px;
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 36px;
+    padding: 4px 4px;
     font-size: 0.8571rem;
   }
 
@@ -1072,4 +1070,186 @@ html.studio-mobile-preview #content p {
 
 @media (min-width: 1600px) {
   .studio-page { max-width: 980px; }
+}
+
+/* ============================================================
+   作品概览扉页（P1 · 宣纸封面头卡 + 核心指标 + 北极星契约）
+   ============================================================ */
+.studio-ov-btn {
+  flex: none;
+  margin-left: auto;
+  padding: 4px 11px;
+  font-size: 0.8214rem;
+}
+.studio-ov-btn[aria-pressed="true"] {
+  border-color: var(--ink);
+  color: var(--ink);
+  background: var(--wash);
+}
+.book-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.studio-ov-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.studio-ov-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  padding: 26px 24px;
+}
+.studio-ov-hero.has-cover .studio-ov-hero-bg {
+  position: absolute;
+  inset: -24px;
+  background-image: var(--ov-cover);
+  background-size: cover;
+  background-position: center 22%;
+  filter: blur(26px) saturate(0.95);
+  opacity: 0.24;
+  transform: scale(1.08);
+  pointer-events: none;
+}
+.studio-ov-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--surface) 76%, transparent), color-mix(in srgb, var(--bg) 52%, transparent));
+  pointer-events: none;
+}
+.studio-ov-hero-inner {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+.studio-ov-cover {
+  flex: none;
+  width: 156px;
+  aspect-ratio: 2 / 3;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 14px 32px rgba(24, 18, 12, 0.22), 0 2px 6px rgba(24, 18, 12, 0.12);
+  border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+  background: var(--bg);
+}
+.studio-ov-cover-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.studio-ov-cover-fallback {
+  width: 100%;
+  height: 100%;
+  padding: 18px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  text-align: center;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: "Songti SC", "KaiTi", serif;
+}
+.studio-ov-seal {
+  width: 40px;
+  height: 40px;
+  border-radius: 6px;
+  background: var(--seal);
+  color: #fbf8f2;
+  display: grid;
+  place-items: center;
+  font-size: 22px;
+}
+.studio-ov-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+.studio-ov-stage-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.studio-ov-date {
+  font-size: 0.7857rem;
+  color: var(--dim);
+}
+.studio-ov-title {
+  margin: 0;
+  font-family: "Songti SC", "STSong", "KaiTi", serif;
+  font-size: 1.75rem;
+  line-height: 1.3;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+}
+.studio-ov-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.studio-ov-tag {
+  font-size: 0.7857rem;
+  padding: 2px 9px;
+  border-radius: 999px;
+  color: var(--dim);
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  border: 1px solid var(--line);
+}
+.studio-ov-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 6px;
+}
+.studio-ov-actions a,
+.studio-ov-actions button {
+  text-decoration: none;
+}
+.studio-ov-stats {
+  margin: 0;
+}
+.studio-ov-card {
+  margin: 0;
+}
+.studio-ov-text {
+  margin: 0;
+  color: var(--ink-body);
+  font-size: 0.9643rem;
+  line-height: 1.85;
+  white-space: pre-wrap;
+}
+.studio-ov-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+@media (max-width: 640px) {
+  .studio-ov-hero { padding: 20px 16px; }
+  .studio-ov-hero-inner {
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 16px;
+  }
+  .studio-ov-cover { width: 148px; }
+  .studio-ov-meta { align-items: center; }
+  .studio-ov-stage-row { justify-content: center; }
+  .studio-ov-title { font-size: 1.42rem; }
+  .studio-ov-tags { justify-content: center; }
+  .studio-ov-actions { justify-content: center; width: 100%; }
+  .studio-ov-actions .studio-solid-btn { flex: 1 1 auto; }
+  .studio-ov-stats.cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .studio-ov-grid-2 { grid-template-columns: 1fr; }
 }

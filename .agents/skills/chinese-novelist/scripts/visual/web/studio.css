@@ -1220,6 +1220,31 @@ html.studio-mobile-preview #content p {
 .studio-ov-stats {
   margin: 0;
 }
+.studio-ov-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 14px;
+  padding: 9px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 0.8214rem;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.studio-ov-progress strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.studio-ov-progress-sep {
+  color: var(--line);
+}
+@media (max-width: 640px) {
+  .studio-ov-progress { font-size: 0.7857rem; gap: 4px 10px; padding: 8px 10px; }
+  .studio-ov-progress-sep { display: none; }
+}
 .studio-ov-card {
   margin: 0;
 }

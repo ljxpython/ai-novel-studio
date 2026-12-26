@@ -474,6 +474,29 @@ function renderActivePage() {
       : '';
     const readHref = `#/projects/${encodeURIComponent(state.projectId)}/read`;
     const progHref = `#/projects/${encodeURIComponent(state.projectId)}/progress`;
+    let readProgressHtml = '';
+    try {
+      const READ_WPM = 400;
+      const d = new Date();
+      const tk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const readList = JSON.parse(localStorage.getItem(`novel-workbench:readChapters:${state.projectId}`) || '[]');
+      const readCount = Array.isArray(readList) ? readList.length : 0;
+      const st = JSON.parse(localStorage.getItem(`novel-workbench:readStats:${tk}`) || '{"seconds":0,"chapters":[]}');
+      const todayMin = Math.round((Number(st.seconds) || 0) / 60);
+      const todayCh = Array.isArray(st.chapters) ? st.chapters.length : 0;
+      const totalCh = Math.max(1, Number(ov.writtenChapters || ov.totalChapters || 1));
+      const pct = Math.min(100, Math.round((readCount / totalCh) * 100));
+      const avgWords = ov.totalWords > 0 && ov.writtenChapters > 0 ? ov.totalWords / ov.writtenChapters : 2100;
+      const remWords = Math.max(0, Math.round(ov.totalWords - readCount * avgWords));
+      const remMin = Math.round(remWords / READ_WPM);
+      const remText = remMin >= 60 ? `${Math.floor(remMin / 60)} 小时 ${remMin % 60} 分钟` : `${remMin} 分钟`;
+      readProgressHtml = `
+        <div class="studio-ov-progress">
+          <span>整体进度 <strong>${readCount}/${totalCh} 章（${pct}%）</strong> · 全书剩约 <strong>${remText}</strong></span>
+          <span class="studio-ov-progress-sep">|</span>
+          <span>今日已读 <strong>${todayMin} 分钟</strong> · <strong>${todayCh} 章</strong></span>
+        </div>`;
+    } catch {}
     content.innerHTML = `
       <section class="studio-page studio-ov-page">
         <div class="studio-ov-hero${ov.coverUrl ? ' has-cover' : ''}"${bgStyle}>
@@ -501,6 +524,7 @@ function renderActivePage() {
           ${statTile('伏笔闭环', fsVal, fsSub, ov.foreshadow && ov.foreshadow.open === 0 ? 'ok' : '')}
           ${statTile('状态', ov.stage, ov.writtenChapters === ov.finalizedChapters ? '全部已定稿' : `已定稿 ${ov.finalizedChapters} 章`)}
         </div>
+        ${readProgressHtml}
         ${ov.premise ? `<div class="studio-panel studio-ov-card"><p class="studio-panel-title">作品简介</p><p class="studio-ov-text">${e(ov.premise)}</p></div>` : ''}
         ${contractHtml}
         ${charsHtml}
@@ -938,6 +962,12 @@ async function loadPageData() {
 async function syncAll() {
   mountSidebarNewButton();
   await resolveCurrentContext();
+  try {
+    if (state.projectId && sessionStorage.getItem('studio:openOverview') === state.projectId) {
+      sessionStorage.removeItem('studio:openOverview');
+      state.activePage = 'overview';
+    }
+  } catch {}
   mountHeaderOverviewButton();
   mountNavTabs();
   mountReaderActions();

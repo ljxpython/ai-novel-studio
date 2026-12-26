@@ -836,6 +836,24 @@ export async function handleStudioRoute({ req, res, url, pathname, catalog, sess
         return true;
       }
 
+      if (action === 'note') {
+        const id = String(body.id || '').trim();
+        const targetIdx = data.bookmarks.findIndex((b) => b.id === id);
+        if (targetIdx < 0) {
+          json(404, { error: '书签不存在' });
+          return true;
+        }
+        data.bookmarks[targetIdx] = {
+          ...data.bookmarks[targetIdx],
+          note: String(body.note || '').trim().slice(0, 200),
+          updatedAt: new Date().toISOString(),
+        };
+        await writeJsonAtomic(bmPath, data);
+        await broadcast();
+        json(200, { ...data, item: data.bookmarks[targetIdx] });
+        return true;
+      }
+
       const chapterId = String(body.chapterId || '').trim();
       const chapterNumber = Number(body.chapterNumber || 0);
       if (!chapterId && !(chapterNumber > 0)) {
@@ -843,6 +861,7 @@ export async function handleStudioRoute({ req, res, url, pathname, catalog, sess
         return true;
       }
 
+      const normChId = chapterId || `ch${padChapter(chapterNumber)}`;
       const existingIdx = data.bookmarks.findIndex((b) => (chapterId ? b.chapterId === chapterId : Number(b.chapterNumber) === chapterNumber));
       if (action === 'toggle' && existingIdx >= 0) {
         data.bookmarks.splice(existingIdx, 1);
@@ -852,22 +871,46 @@ export async function handleStudioRoute({ req, res, url, pathname, catalog, sess
         return true;
       }
 
-      const scrollRatio = Math.min(1, Math.max(0, Number(body.scrollRatio || 0)));
+      const scrollRatio = Math.round(Math.min(1, Math.max(0, Number(body.scrollRatio || 0))) * 1000) / 1000;
+      const explicitId = String(body.id || '').trim();
+      // add 支持同章多条：仅在显式传 id 或同章位置极其接近（< 0.02）时原地更新防手抖
+      const matchIdx = explicitId
+        ? data.bookmarks.findIndex((b) => b.id === explicitId)
+        : data.bookmarks.findIndex((b) => b.chapterId === normChId && Math.abs(Number(b.scrollRatio || 0) - scrollRatio) < 0.02);
+      const nowIso = new Date().toISOString();
+      if (matchIdx >= 0) {
+        const prev = data.bookmarks[matchIdx];
+        const nextItem = {
+          ...prev,
+          chapterId: normChId,
+          chapterNumber: chapterNumber || prev.chapterNumber || null,
+          title: body.title !== undefined ? String(body.title || '').slice(0, 120) : prev.title,
+          scrollRatio,
+          excerpt: body.excerpt !== undefined ? String(body.excerpt || '').trim().slice(0, 120) : prev.excerpt,
+          note: body.note !== undefined ? String(body.note || '').trim().slice(0, 200) : (prev.note || ''),
+          updatedAt: nowIso,
+        };
+        data.bookmarks[matchIdx] = nextItem;
+        await writeJsonAtomic(bmPath, data);
+        await broadcast();
+        json(200, { ...data, added: false, item: nextItem });
+        return true;
+      }
+
       const item = {
         id: `bm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        chapterId: chapterId || `ch${padChapter(chapterNumber)}`,
+        chapterId: normChId,
         chapterNumber: chapterNumber || null,
         title: String(body.title || '').slice(0, 120),
-        scrollRatio: Math.round(scrollRatio * 1000) / 1000,
+        scrollRatio,
         excerpt: String(body.excerpt || '').trim().slice(0, 120),
         note: String(body.note || '').trim().slice(0, 200),
-        createdAt: new Date().toISOString(),
+        createdAt: nowIso,
       };
-      if (existingIdx >= 0) data.bookmarks[existingIdx] = { ...data.bookmarks[existingIdx], ...item, id: data.bookmarks[existingIdx].id };
-      else data.bookmarks.unshift(item);
+      data.bookmarks.unshift(item);
       await writeJsonAtomic(bmPath, data);
       await broadcast();
-      json(200, { ...data, added: existingIdx < 0, item });
+      json(200, { ...data, added: true, item });
       return true;
     }
 

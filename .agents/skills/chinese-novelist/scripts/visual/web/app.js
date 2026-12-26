@@ -1,9 +1,9 @@
-import { renderMarkdown } from './markdown.js?v=20261226p4';
-import { extractReadingContent, extractSection } from './documents.js?v=20261226p4';
-import { shelf, navigation, sidebarBooks, bookHeader, empty, progress, href, viewNames, tabViews, docSubTabs, docSubs, summaryCoverage, tocChapters } from './views.js?v=20261226p4';
-import { controls, enhanceDocument, applyTypography, applyReaderFont, applyUiFont, applyUiTypography, applyReaderIndent, readPreference, writePreference, configurePreferenceScope, clearPreferences, TYPOGRAPHY } from './reader.js?v=20261226p4';
-import { settingsRail, workspacePanel, typographyPanel, workspaceFooter, settingsHead, clientPreferences, editablePayload, chipHtml, addButtonHtml } from './settings.js?v=20261226p4';
-import { reportView, reportLoading } from './report.js?v=20261226p4';
+import { renderMarkdown } from './markdown.js?v=20261226p5';
+import { extractReadingContent, extractSection } from './documents.js?v=20261226p5';
+import { shelf, navigation, sidebarBooks, bookHeader, empty, progress, href, viewNames, tabViews, docSubTabs, docSubs, summaryCoverage, tocChapters } from './views.js?v=20261226p5';
+import { controls, enhanceDocument, applyTypography, applyReaderFont, applyUiFont, applyUiTypography, applyReaderIndent, readPreference, writePreference, configurePreferenceScope, clearPreferences, TYPOGRAPHY } from './reader.js?v=20261226p5';
+import { settingsRail, workspacePanel, typographyPanel, workspaceFooter, settingsHead, clientPreferences, editablePayload, chipHtml, addButtonHtml } from './settings.js?v=20261226p5';
+import { reportView, reportLoading } from './report.js?v=20261226p5';
 
 const q=selector=>document.querySelector(selector);
 let snapshot={projects:[],warnings:[],version:''},current=null,requestNumber=0,controller=null,events=null,refreshPromise=null;
@@ -20,6 +20,65 @@ let mTocState={page:1,order:'asc',tab:'chapters'};
 const bookmarksCache=new Map();
 let pendingScrollRatio=null;
 let pendingLandLastPage=false;
+const READ_WPM=400;
+let lastBmId='',bmToastTimer=null,editingBmId='',lastActiveAt=Date.now();
+const todayKey=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
+function recordReadChapter(projectId,chapterId){
+  if(!projectId||!chapterId)return;
+  try{
+    const ck=`novel-workbench:readChapters:${projectId}`;
+    const list=JSON.parse(localStorage.getItem(ck)||'[]');
+    if(Array.isArray(list)&&!list.includes(chapterId)){list.push(chapterId);localStorage.setItem(ck,JSON.stringify(list));}
+    const sk=`novel-workbench:readStats:${todayKey()}`;
+    const st=JSON.parse(localStorage.getItem(sk)||'{"seconds":0,"chapters":[]}');
+    const token=`${projectId}:${chapterId}`;
+    const chs=Array.isArray(st.chapters)?st.chapters:[];
+    if(!chs.includes(token)){chs.push(token);localStorage.setItem(sk,JSON.stringify({seconds:Number(st.seconds)||0,chapters:chs}));}
+  }catch{}
+}
+function updateChapterEta(){
+  const etaEl=q('#m-ch-eta');
+  if(!etaEl)return;
+  const r=route(),project=snapshot.projects.find(p=>p.id===r?.id);
+  const ch=project?.chapters.find(c=>c.id===current?.chapterId);
+  const wc=Number(ch?.actualWordCount||0);
+  if(!(wc>0)){etaEl.textContent='';return;}
+  const totalMin=Math.max(1,Math.round(wc/READ_WPM));
+  const remainMin=Math.max(0,Math.ceil(totalMin*(1-getCurrentReadRatio())));
+  etaEl.textContent=`本章约 ${totalMin} 分钟 · 剩约 ${remainMin} 分钟`;
+}
+function hideBmToast(){
+  clearTimeout(bmToastTimer);bmToastTimer=null;
+  q('#m-bm-toast')?.setAttribute('hidden','');
+}
+function closeQuickNote(){
+  q('#m-bm-note-bar')?.setAttribute('hidden','');
+}
+function showBmToast(bmId){
+  lastBmId=bmId||'';
+  const toast=q('#m-bm-toast');
+  if(!toast)return;
+  toast.removeAttribute('hidden');
+  clearTimeout(bmToastTimer);
+  bmToastTimer=setTimeout(()=>toast.setAttribute('hidden',''),2800);
+}
+async function saveBmNote(bmId,note){
+  const r=route();
+  if(!r||!bmId)return false;
+  try{
+    const data=await api(`/api/studio/projects/${r.id}/bookmarks`,{
+      method:'POST',
+      headers:{'Content-Type':'application/json','X-Workbench-Token':snapshot.sessionToken},
+      body:JSON.stringify({action:'note',id:bmId,note:String(note||'').trim()}),
+    });
+    bookmarksCache.set(r.id,Array.isArray(data?.bookmarks)?data.bookmarks:[]);
+    syncBookmarkUi();
+    return true;
+  }catch(err){
+    alert(err.message||'备注保存失败');
+    return false;
+  }
+}
 const pagedState={active:false,mode:'scroll',page:0,total:1,stride:390,pageW:350,coverEl:null,coverDir:0,animating:false,timer:null};
 const getPageMode=()=>{const m=readPreference('pageMode','scroll');return TYPOGRAPHY.pageMode.values.includes(m)?m:'scroll';};
 function getCurrentReadRatio(){
@@ -43,6 +102,7 @@ function updatePagedFooter(){
     const pct=max>0?Math.min(100,Math.max(0,scrollY/max*100)):0;
     pctEl.textContent=`${pct.toFixed(1)}%`;
   }
+  updateChapterEta();
 }
 function applyMdTransform(page,extraDx=0,animate=false){
   const md=q('#content.reading .markdown');
@@ -187,10 +247,10 @@ async function loadBookmarks(projectId){
 function syncBookmarkUi(){
   const r=route();
   const list=r?bookmarksCache.get(r.id)||[]:[];
-  const hasCur=Boolean(current?.chapterId&&list.some(b=>b.chapterId===current.chapterId));
+  const curCount=current?.chapterId?list.filter(b=>b.chapterId===current.chapterId).length:0;
   const btn=q('#m-bm-btn'),lbl=q('#m-bm-label'),cnt=q('#m-bm-count');
-  if(btn)btn.setAttribute('aria-pressed',String(hasCur));
-  if(lbl)lbl.textContent=hasCur?'已标':'书签';
+  if(btn)btn.setAttribute('aria-pressed',String(curCount>0));
+  if(lbl)lbl.textContent=curCount>1?`已标${curCount}`:(curCount===1?'已标':'书签');
   if(cnt)cnt.textContent=list.length?` ${list.length}`:'';
 }
 function captureViewportExcerpt(){
@@ -206,13 +266,9 @@ async function toggleBookmark(){
   const r=route(),project=snapshot.projects.find(p=>p.id===r?.id);
   const ch=project?.chapters.find(c=>c.id===current?.chapterId);
   if(!project||!ch)return;
-  const list=bookmarksCache.get(r.id)||[];
-  const existing=list.find(b=>b.chapterId===ch.id);
   const ratio=getCurrentReadRatio();
   try{
-    const payload=existing
-      ?{action:'remove',id:existing.id,chapterId:ch.id}
-      :{action:'add',chapterId:ch.id,chapterNumber:ch.number,title:ch.title,scrollRatio:ratio,excerpt:captureViewportExcerpt()};
+    const payload={action:'add',chapterId:ch.id,chapterNumber:ch.number,title:ch.title,scrollRatio:ratio,excerpt:captureViewportExcerpt()};
     const data=await api(`/api/studio/projects/${r.id}/bookmarks`,{
       method:'POST',
       headers:{'Content-Type':'application/json','X-Workbench-Token':snapshot.sessionToken},
@@ -220,6 +276,7 @@ async function toggleBookmark(){
     });
     bookmarksCache.set(r.id,Array.isArray(data?.bookmarks)?data.bookmarks:[]);
     syncBookmarkUi();
+    showBmToast(data?.item?.id||'');
     if(q('#m-toc-sheet:not([hidden])')&&mTocState.tab==='bookmarks')renderMobileToc();
   }catch(err){
     alert(err.message||'书签保存失败');
@@ -243,6 +300,7 @@ function closeMobileSheets(){
   q('#m-toc-sheet')?.setAttribute('hidden','');
   q('#m-sheet-backdrop')?.setAttribute('hidden','');
   q('#m-ch-preview')?.setAttribute('hidden','');
+  editingBmId='';
   document.documentElement.classList.remove('m-sheet-open');
 }
 function syncImmersiveChrome(inRead){
@@ -279,8 +337,8 @@ function renderMobileToc(){
     const list=bookmarksCache.get(r.id)||[];
     const esc=s=>String(s||'').replace(/[<>&"]/g,ch=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[ch]));
     body.innerHTML=list.length
-      ?list.map(b=>`<div class="m-bm-item"><a class="m-bm-link" href="${href(project.id,'read',b.chapterId)}" data-bm-ratio="${b.scrollRatio??0}"><div class="m-bm-top"><strong>第${b.chapterNumber??'?'}章 ${esc(b.title)}</strong><span>${Math.round((b.scrollRatio||0)*100)}%</span></div>${b.excerpt?`<p class="m-bm-excerpt">${esc(b.excerpt)}</p>`:''}${b.note?`<p class="m-bm-note">${esc(b.note)}</p>`:''}</a><button type="button" class="m-bm-del" data-m-bm-del="${esc(b.id)}" aria-label="删除书签">×</button></div>`).join('')
-      :'<p class="m-bm-empty">还没有书签，阅读时轻点屏幕中部点「书签」即可保存进度。</p>';
+      ?list.map(b=>`<div class="m-bm-item"><a class="m-bm-link" href="${href(project.id,'read',b.chapterId)}" data-bm-ratio="${b.scrollRatio??0}"><div class="m-bm-top"><strong>第${b.chapterNumber??'?'}章 ${esc(b.title)}</strong><span>${Math.round((b.scrollRatio||0)*100)}%</span></div>${b.excerpt?`<p class="m-bm-excerpt">${esc(b.excerpt)}</p>`:''}${b.note?`<p class="m-bm-note">${esc(b.note)}</p>`:''}</a><span class="m-bm-acts"><button type="button" class="m-bm-note-btn" data-m-bm-edit="${esc(b.id)}">备注</button><button type="button" class="m-bm-del" data-m-bm-del="${esc(b.id)}" aria-label="删除书签">×</button></span>${editingBmId===b.id?`<div class="m-bm-edit"><textarea id="m-bm-edit-ta" maxlength="200" placeholder="写一句短备注（留空保存即清空）">${esc(b.note||'')}</textarea><div class="m-bm-edit-acts"><button type="button" class="ghost-btn" data-m-bm-cancel="1">取消</button><button type="button" class="m-bm-edit-save" data-m-bm-save="${esc(b.id)}">保存</button></div></div>`:''}</div>`).join('')
+      :'<p class="m-bm-empty">还没有书签，阅读时轻点屏幕中部点「书签」即可保存进度（同一章可标记多处）。</p>';
     pager.innerHTML='';
     return;
   }
@@ -457,7 +515,10 @@ async function display({reload=false}={}) {
     applyTypography();applyReaderFont();updateScrollLine();syncImmersiveChrome(inRead);syncMobileThemeState();
     if(inRead){
       document.documentElement.classList.remove('reader-chrome-open');
+      hideBmToast();closeQuickNote();
+      if(chapter)recordReadChapter(r.id,chapter.id);
       loadBookmarks(r.id);
+      updateChapterEta();
       const jumpRatio=pendingScrollRatio;
       pendingScrollRatio=null;
       const mode=getPageMode();
@@ -654,6 +715,7 @@ function updateScrollLine(){
     const max=document.documentElement.scrollHeight-innerHeight;
     const pct=max>0?Math.min(100,Math.max(0,scrollY/max*100)):0;
     const pctEl=q('#m-scroll-pct');if(pctEl)pctEl.textContent=`${pct.toFixed(1)}%`;
+    updateChapterEta();
     const percent=max>0?Math.min(100,Math.max(0,Math.round(scrollY/max*100))):0;
     if(percent!==lastScrollPercent){lastScrollPercent=percent;fill.style.width=percent+'%';}
   });
@@ -862,6 +924,7 @@ document.addEventListener('touchend',()=>{
 /* 手机沉浸阅读态：记录按下坐标，支持三分热区翻页（左/中/右）与菜单唤出 */
 let tapStart=null;
 document.addEventListener('pointerdown',event=>{
+  lastActiveAt=Date.now();
   if(!document.documentElement.classList.contains('reader-immersive'))return;
   tapStart={x:event.clientX,y:event.clientY,t:Date.now(),sy:scrollY};
 },{passive:true});
@@ -894,9 +957,29 @@ document.addEventListener('click',event=>{
     return;
   }
   tapStart=null;
+  lastActiveAt=Date.now();
   if(target.tagName==='A')landedViaClick=true;
+  const bookRow=target.closest('.book-row');
+  if(bookRow&&isMobileReader()&&bookRow.dataset.projectId){
+    event.preventDefault();
+    const pid=bookRow.dataset.projectId;
+    const savedCh=readPreference('chapter:'+pid,null);
+    const p=snapshot.projects.find(x=>x.id===pid);
+    const ch=savedCh&&p?.chapters.find(c=>c.id===savedCh&&c.exists);
+    landedViaClick=true;
+    if(ch){
+      location.hash=href(pid,'read',ch.id);
+    } else {
+      try{sessionStorage.setItem('studio:openOverview',pid);}catch{}
+      location.hash=href(pid,'progress');
+    }
+    return;
+  }
   if(target.closest('.m-toc-row')){closeMobileSheets();document.documentElement.classList.remove('reader-chrome-open');}
   if(target.closest('.m-bm-link')){pendingScrollRatio=Number(target.dataset.bmRatio??0);closeMobileSheets();document.documentElement.classList.remove('reader-chrome-open');}
+  if(target.dataset.mBmEdit){editingBmId=target.dataset.mBmEdit;renderMobileToc();requestAnimationFrame(()=>q('#m-bm-edit-ta')?.focus());return;}
+  if(target.dataset.mBmCancel){editingBmId='';renderMobileToc();return;}
+  if(target.dataset.mBmSave){const ta=q('#m-bm-edit-ta');saveBmNote(target.dataset.mBmSave,ta?.value||'').then(ok=>{if(ok){editingBmId='';renderMobileToc();}});return;}
   if(target.dataset.mBmDel){
     const r=route();
     if(r){
@@ -917,10 +1000,22 @@ document.addEventListener('click',event=>{
     const act=target.dataset.mAct;
     if(act==='close-sheets'){closeMobileSheets();return;}
     if(act==='toggle-bm'){toggleBookmark();return;}
+    if(act==='bm-quick-note'){
+      hideBmToast();
+      const bar=q('#m-bm-note-bar'),inp=q('#m-bm-note-input');
+      if(bar&&inp){inp.value='';bar.removeAttribute('hidden');requestAnimationFrame(()=>inp.focus());}
+      return;
+    }
+    if(act==='bm-close-quick-note'){closeQuickNote();return;}
+    if(act==='bm-save-quick-note'){
+      const inp=q('#m-bm-note-input');
+      saveBmNote(lastBmId,inp?.value||'').then(ok=>{if(ok)closeQuickNote();});
+      return;
+    }
     if(act==='toggle-night'){toggleAppearance();return;}
-    if(act==='open-type'){closeMobileSheets();syncMobileThemeState();q('#m-type-sheet')?.removeAttribute('hidden');q('#m-sheet-backdrop')?.removeAttribute('hidden');document.documentElement.classList.add('m-sheet-open');return;}
+    if(act==='open-type'){hideBmToast();closeQuickNote();closeMobileSheets();syncMobileThemeState();q('#m-type-sheet')?.removeAttribute('hidden');q('#m-sheet-backdrop')?.removeAttribute('hidden');document.documentElement.classList.add('m-sheet-open');return;}
     if(act==='open-toc'){
-      closeMobileSheets();
+      hideBmToast();closeQuickNote();closeMobileSheets();
       const r=route(),project=snapshot.projects.find(p=>p.id===r?.id);
       if(project){
         const avail=project.chapters.filter(c=>c.exists);
@@ -1057,6 +1152,12 @@ document.addEventListener('focusout',event=>{
   if(event.target instanceof Element&&event.target.dataset.prefInput!==undefined)commitPrefAdd(event.target,true);
 });
 document.addEventListener('keydown',event=>{
+  lastActiveAt=Date.now();
+  if(event.target?.id==='m-bm-note-input'){
+    if(event.key==='Enter'){event.preventDefault();saveBmNote(lastBmId,event.target.value||'').then(ok=>{if(ok)closeQuickNote();});}
+    else if(event.key==='Escape'){event.preventDefault();closeQuickNote();}
+    return;
+  }
   const chipInput=event.target instanceof Element?event.target.closest('[data-pref-input]'):null;
   if(chipInput){
     if(event.key==='Enter'){event.preventDefault();commitPrefAdd(chipInput,true);}
@@ -1085,6 +1186,7 @@ document.addEventListener('keydown',event=>{
 });
 let scrollTimer,lastAutoHideY=0;
 addEventListener('scroll',()=>{
+  lastActiveAt=Date.now();
   updateScrollLine();
   const tip=q('#report-tip');if(tip&&!tip.hidden)tip.hidden=true;
   if(document.documentElement.classList.contains('reader-chrome-open')&&!q('#m-type-sheet:not([hidden])')&&!q('#m-toc-sheet:not([hidden])')&&Math.abs(scrollY-lastAutoHideY)>40){
@@ -1113,6 +1215,14 @@ document.addEventListener('mouseout',event=>{
 });
 addEventListener('hashchange',()=>{clearTimeout(scrollTimer);if(current?.key)writePreference('position:'+current.key,scrollY);closeDrawer();display();});
 addEventListener('pagehide',()=>{saveScroll();events?.close();});
+setInterval(()=>{
+  if(route()?.view!=='read'||document.visibilityState!=='visible'||Date.now()-lastActiveAt>60000)return;
+  try{
+    const sk=`novel-workbench:readStats:${todayKey()}`;
+    const st=JSON.parse(localStorage.getItem(sk)||'{"seconds":0,"chapters":[]}');
+    localStorage.setItem(sk,JSON.stringify({seconds:(Number(st.seconds)||0)+5,chapters:Array.isArray(st.chapters)?st.chapters:[]}));
+  }catch{}
+},5000);
 history.scrollRestoration='manual';
 applyTypography();applyReaderFont();applyUiFont();applyUiTypography();applyReaderIndent();applyAppearance();applySidebarCollapsed();
 try {snapshot=await api('/api/projects');configurePreferenceScope(snapshot.workspace);workspaceInfo();q('#restart-command').textContent=snapshot.restartCommand||'请重新运行启动书房时的 node 命令。';await display();connect();}

@@ -44,6 +44,35 @@ test('bookmarks API persists add, toggle, and remove into bookmarks.json', async
     assert.equal(added.bookmarks[0].scrollRatio, 0.457);
     assert.equal(added.bookmarks[0].note, '好句');
 
+    // Add second bookmark in the same chapter at a different position
+    const added2 = await (await fetch(`${base}/api/studio/projects/${id}/bookmarks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Workbench-Token': token },
+      body: JSON.stringify({ action: 'add', chapterId: 'ch0001', chapterNumber: 1, title: '开篇', scrollRatio: 0.85, excerpt: '第二处。' }),
+    })).json();
+    assert.equal(added2.bookmarks.length, 2);
+    assert.equal(added2.added, true);
+
+    // Update note only without overwriting scrollRatio or excerpt
+    const bm2Id = added2.item.id;
+    const noted = await (await fetch(`${base}/api/studio/projects/${id}/bookmarks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Workbench-Token': token },
+      body: JSON.stringify({ action: 'note', id: bm2Id, note: '伏笔回收点' }),
+    })).json();
+    const updatedBm2 = noted.bookmarks.find((b) => b.id === bm2Id);
+    assert.equal(updatedBm2.note, '伏笔回收点');
+    assert.equal(updatedBm2.scrollRatio, 0.85);
+    assert.equal(updatedBm2.excerpt, '第二处。');
+
+    // Remove second bookmark by id, keep first
+    const afterRm = await (await fetch(`${base}/api/studio/projects/${id}/bookmarks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Workbench-Token': token },
+      body: JSON.stringify({ action: 'remove', id: bm2Id }),
+    })).json();
+    assert.equal(afterRm.bookmarks.length, 1);
+
     // Persisted file exists on disk
     const onDisk = JSON.parse(await fs.readFile(path.join(bookDir, 'bookmarks.json'), 'utf8'));
     assert.equal(onDisk.bookmarks.length, 1);

@@ -8,6 +8,7 @@
 
 - [异步对话信箱与远端部署规划（ASYNC_DIALOGUE_AND_REMOTE.md）](./ASYNC_DIALOGUE_AND_REMOTE.md)
 - [120 万字长篇分阶段防偏移运行协议（LONG_FORM_120W_PROTOCOL.md）](./LONG_FORM_120W_PROTOCOL.md)
+- [版本对比（Diff）与四阶段看板升级方案（DIFF_AND_PIPELINE_PLAN.md）](./DIFF_AND_PIPELINE_PLAN.md)
 
 ## 一、产品定位与核心原则
 

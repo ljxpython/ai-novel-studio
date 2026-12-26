@@ -386,24 +386,198 @@ export async function saveChapterSnapshot(projectDir, chapterNumber, content) {
   return snapPath;
 }
 
+function lcsBacktrack(a, b, maxCells) {
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start += 1;
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA -= 1;
+    endB -= 1;
+  }
+  const midA = a.slice(start, endA);
+  const midB = b.slice(start, endB);
+  const m = midA.length;
+  const n = midB.length;
+  const ops = [];
+  for (let i = 0; i < start; i += 1) ops.push({ kind: 'same', ai: i, bi: i });
+  if (m === 0 && n === 0) {
+    // identical
+  } else if (m === 0) {
+    for (let j = 0; j < n; j += 1) ops.push({ kind: 'add', bi: start + j });
+  } else if (n === 0) {
+    for (let i = 0; i < m; i += 1) ops.push({ kind: 'del', ai: start + i });
+  } else if (m * n > maxCells) {
+    // 极端大文本降级：避免 DP 表内存飙升
+    const k = Math.max(m, n);
+    for (let i = 0; i < k; i += 1) {
+      if (i < m && i < n && midA[i] === midB[i]) {
+        ops.push({ kind: 'same', ai: start + i, bi: start + i });
+      } else {
+        if (i < m) ops.push({ kind: 'del', ai: start + i });
+        if (i < n) ops.push({ kind: 'add', bi: start + i });
+      }
+    }
+  } else {
+    const stride = n + 1;
+    const dp = new Uint32Array((m + 1) * stride);
+    for (let i = m - 1; i >= 0; i -= 1) {
+      const rowOff = i * stride;
+      const nextOff = (i + 1) * stride;
+      for (let j = n - 1; j >= 0; j -= 1) {
+        if (midA[i] === midB[j]) dp[rowOff + j] = dp[nextOff + j + 1] + 1;
+        else dp[rowOff + j] = dp[nextOff + j] >= dp[rowOff + j + 1] ? dp[nextOff + j] : dp[rowOff + j + 1];
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < m && j < n) {
+      if (midA[i] === midB[j]) {
+        ops.push({ kind: 'same', ai: start + i, bi: start + j });
+        i += 1;
+        j += 1;
+      } else if (dp[(i + 1) * stride + j] >= dp[i * stride + j + 1]) {
+        ops.push({ kind: 'del', ai: start + i });
+        i += 1;
+      } else {
+        ops.push({ kind: 'add', bi: start + j });
+        j += 1;
+      }
+    }
+    while (i < m) { ops.push({ kind: 'del', ai: start + i }); i += 1; }
+    while (j < n) { ops.push({ kind: 'add', bi: start + j }); j += 1; }
+  }
+  for (let i = 0; i < a.length - endA; i += 1) {
+    ops.push({ kind: 'same', ai: endA + i, bi: endB + i });
+  }
+  return ops;
+}
+
+function pushSeg(arr, kind, ch) {
+  if (!ch) return;
+  const last = arr[arr.length - 1];
+  if (last && last.kind === kind) last.text += ch;
+  else arr.push({ kind, text: ch });
+}
+
+function buildInlineSegments(oldStr, newStr) {
+  const a = Array.from(String(oldStr ?? ''));
+  const b = Array.from(String(newStr ?? ''));
+  if (!a.length && !b.length) return { oldSegs: [], newSegs: [] };
+  if (a.length > 400 || b.length > 400 || a.length * b.length > 16000) {
+    return {
+      oldSegs: a.length ? [{ kind: 'del', text: oldStr }] : [],
+      newSegs: b.length ? [{ kind: 'add', text: newStr }] : [],
+    };
+  }
+  const ops = lcsBacktrack(a, b, 16000);
+  const oldSegs = [];
+  const newSegs = [];
+  for (const op of ops) {
+    if (op.kind === 'same') {
+      pushSeg(oldSegs, 'same', a[op.ai]);
+      pushSeg(newSegs, 'same', b[op.bi]);
+    } else if (op.kind === 'del') {
+      pushSeg(oldSegs, 'del', a[op.ai]);
+    } else {
+      pushSeg(newSegs, 'add', b[op.bi]);
+    }
+  }
+  return { oldSegs, newSegs };
+}
+
+const netCharLen = (str) => String(str ?? '').replace(/\s+/g, '').length;
+
 export function buildLineDiff(beforeText, afterText) {
   const a = String(beforeText ?? '').replace(/\r\n?/g, '\n').split('\n');
   const b = String(afterText ?? '').replace(/\r\n?/g, '\n').split('\n');
+  const ops = lcsBacktrack(a, b, 120000);
+
   const rows = [];
-  const maxLen = Math.max(a.length, b.length);
-  let changed = 0;
-  for (let i = 0; i < maxLen; i += 1) {
-    const left = a[i];
-    const right = b[i];
-    if (left === right) {
-      rows.push({ line: i + 1, kind: 'same', text: right ?? '' });
-    } else {
-      changed += 1;
-      if (left !== undefined) rows.push({ line: i + 1, kind: 'del', text: left });
-      if (right !== undefined) rows.push({ line: i + 1, kind: 'add', text: right });
+  const pairs = [];
+  let addedWords = 0;
+  let removedWords = 0;
+  let changedLines = 0;
+  let changeBlocks = 0;
+
+  let i = 0;
+  while (i < ops.length) {
+    const op = ops[i];
+    if (op.kind === 'same') {
+      const text = b[op.bi] ?? '';
+      rows.push({ kind: 'same', line: op.bi + 1, oldLine: op.ai + 1, newLine: op.bi + 1, text });
+      pairs.push({
+        kind: 'same',
+        left: { line: op.ai + 1, text, segments: null },
+        right: { line: op.bi + 1, text, segments: null },
+      });
+      i += 1;
+      continue;
+    }
+
+    changeBlocks += 1;
+    const dels = [];
+    const adds = [];
+    while (i < ops.length && ops[i].kind !== 'same') {
+      if (ops[i].kind === 'del') dels.push(ops[i].ai);
+      else adds.push(ops[i].bi);
+      i += 1;
+    }
+    changedLines += Math.max(dels.length, adds.length);
+
+    const pairedCount = Math.min(dels.length, adds.length);
+    const delSegsList = [];
+    const addSegsList = [];
+    for (let k = 0; k < pairedCount; k += 1) {
+      const { oldSegs, newSegs } = buildInlineSegments(a[dels[k]], b[adds[k]]);
+      delSegsList.push(oldSegs);
+      addSegsList.push(newSegs);
+    }
+
+    for (let k = 0; k < dels.length; k += 1) {
+      const text = a[dels[k]] ?? '';
+      const segs = delSegsList[k] || null;
+      removedWords += segs
+        ? segs.filter((s) => s.kind === 'del').reduce((sum, s) => sum + netCharLen(s.text), 0)
+        : netCharLen(text);
+      rows.push({
+        kind: 'del',
+        line: dels[k] + 1,
+        oldLine: dels[k] + 1,
+        newLine: null,
+        text,
+        segments: segs,
+      });
+    }
+    for (let k = 0; k < adds.length; k += 1) {
+      const text = b[adds[k]] ?? '';
+      const segs = addSegsList[k] || null;
+      addedWords += segs
+        ? segs.filter((s) => s.kind === 'add').reduce((sum, s) => sum + netCharLen(s.text), 0)
+        : netCharLen(text);
+      rows.push({
+        kind: 'add',
+        line: adds[k] + 1,
+        oldLine: null,
+        newLine: adds[k] + 1,
+        text,
+        segments: segs,
+      });
+    }
+
+    const pairMax = Math.max(dels.length, adds.length);
+    for (let k = 0; k < pairMax; k += 1) {
+      const hasL = k < dels.length;
+      const hasR = k < adds.length;
+      pairs.push({
+        kind: hasL && hasR ? 'mod' : (hasL ? 'del' : 'add'),
+        left: hasL ? { line: dels[k] + 1, text: a[dels[k]] ?? '', segments: delSegsList[k] || null } : null,
+        right: hasR ? { line: adds[k] + 1, text: b[adds[k]] ?? '', segments: addSegsList[k] || null } : null,
+      });
     }
   }
-  return { changedLines: changed, rows };
+
+  return { changedLines, changeBlocks, addedWords, removedWords, rows, pairs };
 }
 
 async function main() {

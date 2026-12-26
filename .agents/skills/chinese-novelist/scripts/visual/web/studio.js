@@ -55,6 +55,10 @@ const state = {
   newThreadOpen: false,
   proseReport: null,
   diffData: null,
+  diffMode: 'changed', // 'changed' | 'all'
+  pipelineData: null,
+  pipelineProjectId: null,
+  activeStageId: null,
   reviews: [],
   dialogues: { threads: [], unreadCount: 0, openThreads: 0 },
   inboxTasks: [],
@@ -380,6 +384,160 @@ function renderDrawer() {
   `;
 }
 
+function renderDiffSegments(segments, fallbackText) {
+  if (!Array.isArray(segments) || !segments.length) return e(fallbackText ?? '');
+  return segments.map((s) => {
+    if (s.kind === 'del') return `<mark class="diff-del">${e(s.text)}</mark>`;
+    if (s.kind === 'add') return `<mark class="diff-add">${e(s.text)}</mark>`;
+    return e(s.text);
+  }).join('');
+}
+
+function sliceDiffItems(items, isSame, context = 2) {
+  const keep = new Uint8Array(items.length);
+  for (let i = 0; i < items.length; i += 1) {
+    if (!isSame(items[i])) {
+      const lo = Math.max(0, i - context);
+      const hi = Math.min(items.length - 1, i + context);
+      for (let j = lo; j <= hi; j += 1) keep[j] = 1;
+    }
+  }
+  const out = [];
+  let skip = 0;
+  for (let i = 0; i < items.length; i += 1) {
+    if (keep[i]) {
+      if (skip > 0) { out.push({ kind: 'skip', count: skip }); skip = 0; }
+      out.push(items[i]);
+    } else {
+      skip += 1;
+    }
+  }
+  if (skip > 0) out.push({ kind: 'skip', count: skip });
+  return out;
+}
+
+function renderDiffBody(d) {
+  const rows = d.rows || [];
+  const hasChange = rows.some((r) => r.kind !== 'same');
+  if (!hasChange) return '<p class="studio-empty">与上一版快照完全一致。</p>';
+  const view = state.diffMode === 'all' ? rows : sliceDiffItems(rows, (r) => r.kind === 'same', 2);
+  return `<div class="studio-diff-box">${view.map((r) => {
+    if (r.kind === 'skip') return `<div class="studio-diff-skip">… 略过 ${r.count} 行未改动 …</div>`;
+    const prefix = r.kind === 'add' ? '+ ' : (r.kind === 'del' ? '− ' : '  ');
+    const lineNo = r.kind === 'del' ? (r.oldLine ?? r.line) : (r.newLine ?? r.line);
+    const jumpAttr = r.kind !== 'del' && String(r.text || '').trim() ? ` data-studio-jump="${e(String(r.text).trim().slice(0, 40))}" title="点击定位到正文"` : '';
+    return `<div class="studio-diff-line ${e(r.kind)}"${jumpAttr}><span class="studio-diff-ln">${prefix}L${lineNo}</span><span class="studio-diff-tx">${renderDiffSegments(r.segments, r.text)}</span></div>`;
+  }).join('')}</div>`;
+}
+
+function renderDiffModalContent() {
+  const dlg = document.getElementById('studio-diff-dialog');
+  const d = state.diffData;
+  if (!dlg || !d) return;
+  const pairs = d.pairs || [];
+  const view = state.diffMode === 'all' ? pairs : sliceDiffItems(pairs, (p) => p.kind === 'same', 2);
+  const snapTime = d.snapshotUpdatedAt ? d.snapshotUpdatedAt.slice(0, 16).replace('T', ' ') : '上一快照';
+  dlg.innerHTML = `
+    <div class="studio-diff-modal-head">
+      <div>
+        <h2>第 ${e(state.chapterNumber || '?')} 章 · 全屏并排对比</h2>
+        <p class="studio-modal-desc" style="margin:0">快照时间：${e(snapTime)} · <span class="diff-stat-add">+${e(d.addedWords ?? 0)} 字</span> / <span class="diff-stat-del">-${e(d.removedWords ?? 0)} 字</span> · ${e(d.changeBlocks ?? 0)} 处改动</p>
+      </div>
+      <span class="studio-actions-inline">
+        <span class="segmented small" role="group">
+          <button type="button" data-studio-act="diff-mode" data-mode="changed" aria-pressed="${state.diffMode === 'changed'}">仅看改动</button>
+          <button type="button" data-studio-act="diff-mode" data-mode="all" aria-pressed="${state.diffMode === 'all'}">全章对照</button>
+        </span>
+        <button type="button" class="ghost-btn" data-studio-act="close-diff-modal">关闭</button>
+      </span>
+    </div>
+    <div class="studio-diff-sbs-head"><span>上一版快照</span><span>当前正文</span></div>
+    <div class="studio-diff-sbs-body">
+      ${view.map((p) => {
+        if (p.kind === 'skip') return `<div class="studio-diff-sbs-skip">… 略过 ${p.count} 行未改动 …</div>`;
+        const leftHtml = p.left
+          ? `<div class="studio-diff-cell ${p.kind === 'same' ? 'same' : 'del'}"><span class="studio-diff-ln">L${p.left.line}</span><span class="studio-diff-tx">${renderDiffSegments(p.left.segments, p.left.text)}</span></div>`
+          : '<div class="studio-diff-cell is-empty"></div>';
+        const rightHtml = p.right
+          ? `<div class="studio-diff-cell ${p.kind === 'same' ? 'same' : 'add'}"><span class="studio-diff-ln">L${p.right.line}</span><span class="studio-diff-tx">${renderDiffSegments(p.right.segments, p.right.text)}</span></div>`
+          : '<div class="studio-diff-cell is-empty"></div>';
+        return `<div class="studio-diff-sbs-row">${leftHtml}${rightHtml}</div>`;
+      }).join('')}
+    </div>
+  `;
+}
+
+function openDiffModal() {
+  if (!state.diffData?.hasSnapshot) return;
+  let dlg = document.getElementById('studio-diff-dialog');
+  if (!dlg) {
+    dlg = document.createElement('dialog');
+    dlg.id = 'studio-diff-dialog';
+    dlg.className = 'studio-diff-dialog';
+    document.body.appendChild(dlg);
+  }
+  renderDiffModalContent();
+  if (!dlg.open) dlg.showModal();
+}
+
+function mountPipelineBoard() {
+  const { view } = parseRoute();
+  const host = document.querySelector('#content .progress-view');
+  if (!host || view !== 'progress' || state.activePage) return;
+  const data = state.pipelineData;
+  if (!data || data.projectId !== state.projectId) return;
+  let el = document.getElementById('studio-pipeline-board');
+  if (!el) {
+    el = document.createElement('section');
+    el.id = 'studio-pipeline-board';
+    el.className = 'studio-pipeline';
+    el.setAttribute('aria-label', '创作阶段看板');
+    host.prepend(el);
+  }
+  const labels = { done: '已齐', partial: '进行中', missing: '未建', optional: '可选' };
+  const cardsHtml = (data.stages || []).map((st, idx) => {
+    const active = state.activeStageId === st.id;
+    return `
+      <button type="button" class="studio-stage-card st-${e(st.status)}" data-studio-act="pick-stage" data-stage="${e(st.id)}" aria-expanded="${active}">
+        <div class="studio-stage-top">
+          <span class="studio-stage-name"><small>0${idx + 1}</small>${e(st.label)}</span>
+          <span class="studio-stage-badge st-${e(st.status)}">${e(labels[st.status] || st.status)}</span>
+        </div>
+        <strong class="studio-stage-metric">${e(st.metric)}</strong>
+        <div class="studio-stage-bar"><i style="width:${Number(st.pct) || 0}%"></i></div>
+        <span class="studio-stage-hint">${e(st.hint)}</span>
+      </button>
+    `;
+  }).join('');
+  const activeStage = (data.stages || []).find((s) => s.id === state.activeStageId);
+  const detailHtml = activeStage ? `
+    <div class="studio-stage-detail">
+      <div class="studio-stage-detail-head">
+        <strong>0${(data.stages || []).indexOf(activeStage) + 1} · ${e(activeStage.label)}明细</strong>
+        <button type="button" class="studio-text-btn" data-studio-act="pick-stage" data-stage="${e(activeStage.id)}">收起</button>
+      </div>
+      <div class="studio-stage-items">
+        ${(activeStage.items || []).map((it) => {
+          const jump = it.target
+            ? `<button type="button" class="studio-text-btn" data-studio-act="pipe-jump" data-kind="${e(it.target.kind)}" data-sub="${e(it.target.sub || it.target.tab || '')}">前往</button>`
+            : '<span class="studio-card-meta">—</span>';
+          return `<div class="studio-stage-item"><span class="studio-stage-dot st-${e(it.status)}"></span><span class="studio-stage-item-label">${e(it.label)}</span><span class="studio-stage-item-detail">${e(it.detail)}</span>${jump}</div>`;
+        }).join('')}
+      </div>
+    </div>
+  ` : '';
+  el.innerHTML = `<div class="studio-stage-grid">${cardsHtml}</div>${detailHtml}`;
+}
+
+async function loadPipelineData() {
+  if (!state.projectId) return;
+  try {
+    state.pipelineData = await apiJson(`/api/studio/projects/${state.projectId}/pipeline`);
+    state.pipelineProjectId = state.projectId;
+    mountPipelineBoard();
+  } catch {}
+}
+
 function renderDrawerBody() {
   if (state.drawerTab === 'prose') {
     const r = state.proseReport;
@@ -400,10 +558,11 @@ function renderDrawerBody() {
   if (state.drawerTab === 'diff') {
     const d = state.diffData;
     if (!d) return '<p class="studio-empty">正在对比上一版…</p>';
-    if (!d.hasSnapshot) return '<div class="studio-card"><div class="studio-card-body">暂无上一版快照</div><div class="studio-card-note">经由 write_guard.mjs 改写正文后，此处自动保存并展示行级增删对照。</div></div>';
-    const changed = (d.rows || []).filter((r) => r.kind !== 'same');
-    if (!changed.length) return '<p class="studio-empty">与上一版快照完全一致。</p>';
-    return `<div class="studio-tile-grid cols-2">${statTile('变更行数', d.changedLines, '', 'warn')}${statTile('状态', '待审阅')}</div><div class="studio-diff-box">${changed.map((r) => `<div class="studio-diff-line ${e(r.kind)}">${r.kind === 'add' ? '+ ' : '− '}L${r.line}  ${e(r.text)}</div>`).join('')}</div>`;
+    if (!d.hasSnapshot) return '<div class="studio-card"><div class="studio-card-body">暂无上一版快照</div><div class="studio-card-note">经由 write_guard.mjs 改写正文后，此处自动保存并展示段落级与字级增删对照。</div></div>';
+    const snapTime = d.snapshotUpdatedAt ? d.snapshotUpdatedAt.slice(5, 16).replace('T', ' ') : '';
+    const stats = `<div class="studio-tile-grid cols-2">${statTile('字数变化', `+${d.addedWords ?? 0} / -${d.removedWords ?? 0}`, snapTime ? `对比 ${snapTime}` : '对比上一版')}${statTile('改动处', `${d.changeBlocks ?? 0} 处`, `共 ${d.changedLines ?? 0} 行`, (d.changeBlocks ?? 0) > 0 ? 'warn' : 'ok')}</div>`;
+    const bar = `<div class="studio-diff-toolbar"><span class="segmented small" role="group"><button type="button" data-studio-act="diff-mode" data-mode="changed" aria-pressed="${state.diffMode === 'changed'}">仅看改动</button><button type="button" data-studio-act="diff-mode" data-mode="all" aria-pressed="${state.diffMode === 'all'}">全章</button></span><button type="button" class="ghost-btn studio-diff-sbs-btn" data-studio-act="open-diff-modal">全屏并排</button></div>`;
+    return `${stats}${bar}${renderDiffBody(d)}`;
   }
 
   const seg = `<div class="segmented small studio-seg-full" role="group" aria-label="批注类型">${REVIEW_TYPES.map((t) => `<button type="button" data-studio-act="pick-rev-type" data-value="${e(t.value)}" aria-pressed="${state.selectedReviewType === t.value}">${e(t.label)}</button>`).join('')}</div>`;
@@ -974,6 +1133,7 @@ async function syncAll() {
   markLongParagraphs();
   renderDrawer();
   if (state.activePage) await loadPageData();
+  else if (parseRoute().view === 'progress' && state.projectId) await loadPipelineData();
 }
 
 function bindEvents() {
@@ -986,6 +1146,7 @@ function bindEvents() {
       mountNavTabs();
       mountReaderActions();
       markLongParagraphs();
+      mountPipelineBoard();
     }, 60);
   };
   const headerEl = document.getElementById('book-header');
@@ -1002,6 +1163,10 @@ function bindEvents() {
     state.wikiPage = null;
     state.proseReport = null;
     state.diffData = null;
+    if (parseRoute().projectId !== state.pipelineProjectId) {
+      state.pipelineData = null;
+      state.activeStageId = null;
+    }
     syncAll();
   });
 
@@ -1039,6 +1204,11 @@ function bindEvents() {
     if (nativeNav && state.activePage) {
       state.activePage = null;
       renderDrawer();
+      const targetHash = nativeNav.getAttribute('href') || '';
+      if (targetHash && location.hash === targetHash) {
+        event.preventDefault();
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+      }
     }
 
     const jumpEl = event.target.closest('[data-studio-jump]');
@@ -1225,6 +1395,55 @@ function bindEvents() {
         state.drawerTab = actEl.dataset.tab;
         renderDrawer();
         await loadDrawerData();
+        return;
+      }
+      if (act === 'diff-mode') {
+        state.diffMode = actEl.dataset.mode === 'all' ? 'all' : 'changed';
+        renderDrawer();
+        if (document.getElementById('studio-diff-dialog')?.open) renderDiffModalContent();
+        return;
+      }
+      if (act === 'open-diff-modal') {
+        openDiffModal();
+        return;
+      }
+      if (act === 'close-diff-modal') {
+        document.getElementById('studio-diff-dialog')?.close();
+        return;
+      }
+      if (act === 'pick-stage') {
+        const sid = actEl.dataset.stage;
+        state.activeStageId = state.activeStageId === sid ? null : sid;
+        mountPipelineBoard();
+        return;
+      }
+      if (act === 'pipe-jump' && state.projectId) {
+        const kind = actEl.dataset.kind;
+        const sub = actEl.dataset.sub;
+        if (kind === 'docs') {
+          state.activePage = null;
+          location.hash = `#/projects/${encodeURIComponent(state.projectId)}/docs/${encodeURIComponent(sub || 'people')}`;
+        } else if (kind === 'report') {
+          state.activePage = null;
+          location.hash = `#/projects/${encodeURIComponent(state.projectId)}/report`;
+        } else if (kind === 'progress') {
+          state.activeStageId = null;
+          mountPipelineBoard();
+          document.querySelector('.chapter-list')?.scrollIntoView({ block: 'start' });
+        } else if (kind === 'ledger') {
+          state.activePage = 'ledger';
+          state.ledgerTab = sub || 'foreshadow';
+          state.wikiPage = null;
+          mountHeaderOverviewButton();
+          mountNavTabs();
+          await loadPageData();
+        } else if (kind === 'collab') {
+          state.activePage = 'collab';
+          state.collabTab = sub || 'inbox';
+          mountHeaderOverviewButton();
+          mountNavTabs();
+          await loadPageData();
+        }
         return;
       }
       if (act === 'mobile') {

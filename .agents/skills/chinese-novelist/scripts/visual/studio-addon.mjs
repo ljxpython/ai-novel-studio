@@ -117,6 +117,159 @@ async function readBookOverview(projectId, resolved) {
   };
 }
 
+async function readBookPipeline(projectId, resolved) {
+  const { projectDir, project } = resolved;
+  const statIf = async (rel) => {
+    const full = assertInside(projectDir, path.join(projectDir, rel));
+    if (!(await fileExists(full))) return null;
+    try {
+      const s = await fs.stat(full);
+      return { path: full, size: s.size, mtime: s.mtime.toISOString() };
+    } catch { return null; }
+  };
+  const countMdInDir = async (rel) => {
+    const full = assertInside(projectDir, path.join(projectDir, rel));
+    if (!(await fileExists(full))) return 0;
+    try {
+      const entries = await fs.readdir(full, { withFileTypes: true });
+      return entries.filter((e) => e.isFile() && /\.md$/i.test(e.name) && !e.name.startsWith('.')).length;
+    } catch { return 0; }
+  };
+
+  const bookStat = await statIf('book.json');
+  const bookMeta = bookStat ? await readJson(bookStat.path).catch(() => ({})) : {};
+  const peopleStat = await statIf('00-人物档案.md');
+  const styleBase = await statIf('03-文风基准.md');
+  const styleRedline = await statIf('03-文风与红线.md');
+  const styleStat = styleBase || styleRedline;
+  const styleName = styleBase ? '03-文风基准.md' : '03-文风与红线.md';
+  const hrStat = await statIf('06-硬数字与规则表.json');
+  const hrData = hrStat ? await readJson(hrStat.path).catch(() => ({})) : {};
+  const hrCount = Array.isArray(hrData.canonicalTerms) ? hrData.canonicalTerms.length : 0;
+  const wikiFiles = await listWikiFiles(projectDir);
+
+  const settingsCoreOk = [bookStat, peopleStat, styleStat].filter((s) => s && s.size > 20).length;
+  const settingsStatus = settingsCoreOk === 3 ? 'done' : (settingsCoreOk > 0 || wikiFiles.length > 0 ? 'partial' : 'missing');
+  const settingsPct = Math.min(100, Math.round(((settingsCoreOk + (hrCount > 0 ? 1 : 0) + (wikiFiles.length > 0 ? 1 : 0)) / 5) * 100));
+
+  const outlineStat = await statIf('01-大纲.md');
+  let hasContract = false;
+  if (outlineStat) {
+    try {
+      const md = await fs.readFile(outlineStat.path, 'utf8');
+      hasContract = /##\s*核心契约/.test(md);
+    } catch {}
+  }
+  const planStat = await statIf('02-写作计划.json');
+  const plan = planStat ? await readJson(planStat.path).catch(() => ({ chapters: [] })) : { chapters: [] };
+  const chapters = Array.isArray(plan.chapters) ? plan.chapters : [];
+  const targetChapters = Math.max(
+    Number(bookMeta.targetChapters || project.totalChapters || chapters.length || 0),
+    chapters.length,
+  );
+  const writtenChapters = project.chapters.filter((c) => c.exists).length;
+  const finalizedChapters = chapters.filter((c) => c.status === 'finalized' || c.status === 'completed').length;
+  const lockedChapters = chapters.filter((c) => Boolean(c.locked)).length;
+  const latestNum = chapters.reduce((m, c) => Math.max(m, Number(c.number ?? c.chapterNumber) || 0), 1);
+
+  const fsStat = await statIf('04-伏笔账本.json');
+  const fsData = fsStat ? await readJson(fsStat.path).catch(() => null) : null;
+  const fsStats = fsData ? checkForeshadowLedger(fsData, latestNum).stats : null;
+
+  const stateStat = await statIf('05-角色状态时间线.json');
+  const stateData = stateStat ? await readJson(stateStat.path).catch(() => null) : null;
+  const stateCount = Array.isArray(stateData?.snapshots)
+    ? stateData.snapshots.length
+    : (stateData && typeof stateData === 'object' ? Object.keys(stateData.chapters || stateData.states || {}).length : 0);
+  const summaryDocs = await countMdInDir('summaries');
+
+  const archCoreOk = (outlineStat && outlineStat.size > 40 ? 1 : 0) + (fsStat ? 1 : 0) + (stateStat ? 1 : 0);
+  const archStatus = archCoreOk === 3 ? 'done' : (archCoreOk > 0 || summaryDocs > 0 ? 'partial' : 'missing');
+  const archPct = Math.min(100, Math.round(((archCoreOk + (summaryDocs > 0 ? 1 : 0)) / 4) * 100));
+  const archHint = fsStats?.overdue
+    ? `有 ${fsStats.overdue} 条逾期伏笔待回收`
+    : (!outlineStat ? '待补充故事大纲' : (fsStats ? `伏笔已收 ${fsStats.resolved}/${fsStats.total}` : '建议建立伏笔账本'));
+
+  const plannedCount = chapters.length;
+  const namedCount = chapters.filter((c) => String(c.title || '').trim().length > 0).length;
+  const bpCount = await countMdInDir('blueprints');
+  const bpPct = targetChapters > 0 ? Math.min(100, Math.round((plannedCount / targetChapters) * 100)) : 0;
+  const bpStatus = plannedCount === 0 ? 'missing' : (targetChapters > 0 && plannedCount >= targetChapters ? 'done' : 'partial');
+  const bpHint = bpCount > 0
+    ? `含 ${bpCount} 份章节蓝图`
+    : (plannedCount > 0 && plannedCount < targetChapters ? `滚动弧规划，已排 ${plannedCount}/${targetChapters} 章` : (plannedCount > 0 ? '章节计划已全覆盖' : '待编写写作计划'));
+
+  const summaryStat = await statIf('99-章节摘要.md');
+  const openReviewMap = await countAllOpenReviews(projectDir);
+  const openReviewTotal = Object.values(openReviewMap).reduce((s, n) => s + n, 0);
+  const writePct = targetChapters > 0 ? Math.min(100, Math.round((finalizedChapters / targetChapters) * 100)) : 0;
+  const writeStatus = writtenChapters === 0 ? 'missing' : (targetChapters > 0 && finalizedChapters >= targetChapters && openReviewTotal === 0 ? 'done' : 'partial');
+  const writeHint = openReviewTotal > 0
+    ? `还有 ${openReviewTotal} 条待修批注`
+    : (finalizedChapters < writtenChapters ? `${writtenChapters - finalizedChapters} 章待定稿` : (writtenChapters > 0 ? (lockedChapters > 0 ? `已锁定 ${lockedChapters} 章` : '全部已定稿') : '尚未动笔'));
+
+  return {
+    projectId,
+    stages: [
+      {
+        id: 'settings',
+        label: '设定',
+        status: settingsStatus,
+        pct: settingsPct,
+        metric: `${settingsCoreOk}/3 核心`,
+        hint: settingsStatus === 'done' ? `规则 ${hrCount} 条 · 设定集 ${wikiFiles.length} 页` : '待补齐书级元数据/人物/文风',
+        items: [
+          { key: 'book', label: 'book.json 元数据', status: bookStat ? 'done' : 'missing', detail: bookStat ? `${bookMeta.genre || '已配置'}` : '未创建', target: null },
+          { key: 'people', label: '00-人物档案.md', status: peopleStat && peopleStat.size > 20 ? 'done' : 'missing', detail: peopleStat ? `${Math.round(peopleStat.size / 1024 * 10) / 10} KB` : '未创建', target: { kind: 'docs', sub: 'people' } },
+          { key: 'style', label: styleName, status: styleStat && styleStat.size > 20 ? 'done' : 'missing', detail: styleStat ? `${Math.round(styleStat.size / 1024 * 10) / 10} KB` : '未创建', target: { kind: 'docs', sub: 'style' } },
+          { key: 'rules', label: '06-硬数字与规则表', status: hrCount > 0 ? 'done' : (hrStat ? 'partial' : 'missing'), detail: `${hrCount} 条规范词`, target: { kind: 'ledger', tab: 'rules' } },
+          { key: 'wiki', label: 'wiki/ 编译式设定集', status: wikiFiles.length > 0 ? 'done' : 'missing', detail: `${wikiFiles.length} 页`, target: { kind: 'ledger', tab: 'wiki' } },
+        ],
+      },
+      {
+        id: 'architecture',
+        label: '架构',
+        status: archStatus,
+        pct: archPct,
+        metric: `${archCoreOk}/3 账本`,
+        hint: archHint,
+        items: [
+          { key: 'outline', label: '01-大纲.md', status: outlineStat && outlineStat.size > 40 ? 'done' : 'missing', detail: outlineStat ? (hasContract ? '含核心契约' : `${Math.round(outlineStat.size / 1024 * 10) / 10} KB`) : '未创建', target: { kind: 'docs', sub: 'outline' } },
+          { key: 'foreshadow', label: '04-伏笔账本.json', status: fsStats ? (fsStats.overdue > 0 ? 'partial' : 'done') : 'missing', detail: fsStats ? `已收 ${fsStats.resolved}/${fsStats.total}${fsStats.overdue ? ` · 逾期 ${fsStats.overdue}` : ''}` : '未创建', target: { kind: 'ledger', tab: 'foreshadow' } },
+          { key: 'states', label: '05-角色状态时间线', status: stateStat ? 'done' : 'missing', detail: stateStat ? (stateCount > 0 ? `${stateCount} 条快照` : '已建立') : '未创建', target: null },
+          { key: 'summaries', label: 'summaries/ 卷弧摘要', status: summaryDocs > 0 ? 'done' : 'missing', detail: `${summaryDocs} 份摘要`, target: { kind: 'docs', sub: 'summaries' } },
+        ],
+      },
+      {
+        id: 'blueprint',
+        label: '蓝图',
+        status: bpStatus,
+        pct: bpPct,
+        metric: `${plannedCount}/${targetChapters || 0}`,
+        hint: bpHint,
+        items: [
+          { key: 'plan', label: '02-写作计划.json', status: bpStatus, detail: `已排 ${plannedCount} 章（具名 ${namedCount} 章）`, target: { kind: 'progress' } },
+          { key: 'blueprints', label: 'blueprints/ 单章蓝图', status: bpCount > 0 ? 'done' : 'optional', detail: bpCount > 0 ? `${bpCount} 份` : '可选（当前走滚动弧规划）', target: null },
+        ],
+      },
+      {
+        id: 'writing',
+        label: '正文',
+        status: writeStatus,
+        pct: writePct,
+        metric: `${finalizedChapters}/${targetChapters || 0}`,
+        hint: writeHint,
+        items: [
+          { key: 'chapters', label: '章节正文进度', status: writeStatus, detail: `已写 ${writtenChapters} · 定稿 ${finalizedChapters} · 锁定 ${lockedChapters}`, target: { kind: 'progress' } },
+          { key: 'summary99', label: '99-章节摘要.md', status: summaryStat && summaryStat.size > 40 ? 'done' : 'missing', detail: summaryStat ? `${Math.round(summaryStat.size / 1024 * 10) / 10} KB` : '未创建', target: { kind: 'docs', sub: 'summaries' } },
+          { key: 'reviews', label: 'reviews/ 待修批注', status: openReviewTotal === 0 ? 'done' : 'partial', detail: openReviewTotal === 0 ? '无未处理批注' : `${openReviewTotal} 条待修`, target: { kind: 'collab', tab: 'inbox' } },
+          { key: 'report', label: '全书审读报告', status: writtenChapters > 0 ? 'done' : 'missing', detail: writtenChapters > 0 ? '可查看节奏/在场/重复' : '尚无正文', target: { kind: 'report' } },
+        ],
+      },
+    ],
+  };
+}
+
 async function readBookmarks(projectDir) {
   const filePath = assertInside(projectDir, path.join(projectDir, 'bookmarks.json'));
   if (!(await fileExists(filePath))) return { schemaVersion: 1, bookmarks: [] };
@@ -347,6 +500,15 @@ export async function handleStudioRoute({ req, res, url, pathname, catalog, sess
       return true;
     }
 
+    // 1.5 四阶段看板只读聚合（设定 → 架构 → 蓝图 → 正文）
+    const pipeMatch = pathname.match(/^\/api\/studio\/projects\/([a-f\d]{20})\/pipeline$/);
+    if (pipeMatch && req.method === 'GET') {
+      const resolved = await resolveProjectDir(catalog, pipeMatch[1]);
+      if (!resolved) { json(404, { error: '作品不存在' }); return true; }
+      json(200, await readBookPipeline(pipeMatch[1], resolved));
+      return true;
+    }
+
     // 2. 锁定 / 解锁章节（WriteGuard）
     const lockMatch = pathname.match(/^\/api\/studio\/projects\/([a-f\d]{20})\/chapters\/(\d+)\/lock$/);
     if (lockMatch && req.method === 'POST') {
@@ -403,7 +565,8 @@ export async function handleStudioRoute({ req, res, url, pathname, catalog, sess
         return true;
       }
       const prev = await fs.readFile(snapPath, 'utf8');
-      json(200, { hasSnapshot: true, ...buildLineDiff(prev, loaded.text) });
+      const snapStat = await fs.stat(snapPath);
+      json(200, { hasSnapshot: true, snapshotUpdatedAt: snapStat.mtime.toISOString(), ...buildLineDiff(prev, loaded.text) });
       return true;
     }
 

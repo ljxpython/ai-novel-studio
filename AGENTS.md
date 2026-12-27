@@ -13,6 +13,10 @@
   - 证据校验脚本：`npm run check:evidence`。
 - **迭代式长篇推进技能**：`.agents/skills/novel-ci-runner/`
   - 封装经实战验证的单章 6 步 TDD/CI 闭环、`revealPlan` 伏笔暴露阶梯、三态语态锚点、10 章弧折叠反套路巡检与 50 章卷末人类验收流程。
+- **跨题材通用创作知识库**：`docs/knowledge/`
+  - `ENGAGING_STORY_METHODS.md`（6 大吸引力引擎、三层节奏、Try/Fail、信息差、单章 10 项自检）；
+  - `TWIST_AND_ENDGAME_ARCHITECTURE.md`（L1–L4 四层反转、四枚深水炸弹、一城即世界、终局「堤坝悖论」、反转公平性 4 铁律）。
+  - **强制读取时机**：凡立项开新书、重构大纲或执行卷末验收时，AI 必读 `docs/knowledge/` 两篇方法论并按其清单核对。
 - **方案与路线图**：`docs/PLAN.md`（当前已完成 **Step 1 底座落地**；Step 2~4 见计划文档）。
 - **长篇工程化方法论**：`docs/ITERATIVE_NOVEL_ENGINEERING.md`（像写代码一样 TDD/CI 推进长篇小说）；
 - **作品集合目录**：`books/<书名>/`（纯文本 Markdown / JSON，Git 友好）。

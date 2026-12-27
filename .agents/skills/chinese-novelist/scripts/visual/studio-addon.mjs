@@ -11,6 +11,10 @@ import {
 import { setChapterLock, resolveChapterPath } from '../../../../../scripts/writing/write_guard.mjs';
 import { analyzeProseQuality } from '../../../../../scripts/writing/check_prose_quality.mjs';
 import { checkForeshadowLedger } from '../../../../../scripts/writing/check_foreshadow.mjs';
+import { sliceCharacterTimelineBefore, validateCharacterTimeline } from '../../../../../scripts/writing/context_pack.mjs';
+import { lintBookWiki } from '../../../../../scripts/writing/lint_wiki.mjs';
+import { checkAllFinalizedSettlements } from '../../../../../scripts/writing/check_settlement.mjs';
+import { buildAllWrittenSeamCards } from '../../../../../scripts/writing/check_seam.mjs';
 import { formatForFanqie } from '../../../../../scripts/export/export_fanqie.mjs';
 import {
   buildLineDiff,
@@ -1045,6 +1049,184 @@ export async function handleStudioRoute({ req, res, url, pathname, catalog, sess
         return true;
       }
       json(200, { files: await listWikiFiles(resolved.projectDir) });
+      return true;
+    }
+
+    // 6.5 角色状态时间线（只读快照，带 < N 章防剧透围栏与 Schema 校验警告）
+    const tlMatch = pathname.match(/^\/api\/studio\/projects\/([a-f\d]{20})\/timeline$/);
+    if (tlMatch && req.method === 'GET') {
+      const resolved = await resolveProjectDir(catalog, tlMatch[1]);
+      if (!resolved) { json(404, { error: '作品不存在' }); return true; }
+      const tlPath = path.join(resolved.projectDir, '05-角色状态时间线.json');
+      if (!(await fileExists(tlPath))) {
+        json(200, { exists: false, targetChapter: 1, maxChapter: 1, characters: [], snapshots: {}, events: [], warnings: [] });
+        return true;
+      }
+      const timeline = await readJson(tlPath);
+      const schema = validateCharacterTimeline(timeline);
+      const events = Array.isArray(timeline?.events) ? timeline.events : [];
+      const planPath = path.join(resolved.projectDir, '02-写作计划.json');
+      const plan = (await fileExists(planPath)) ? await readJson(planPath) : { chapters: [] };
+      const planMax = (plan.chapters ?? []).reduce((m, c) => Math.max(m, Number(c.number ?? c.chapterNumber) || 0), 1);
+      const evMax = events.reduce((m, ev) => Math.max(m, Number(ev?.chapter) || 0), 0);
+      const maxChapter = Math.max(1, planMax, evMax + 1);
+      const reqChapter = url.searchParams.get('chapter');
+      const targetChapter = reqChapter !== null && Number.isFinite(Number(reqChapter))
+        ? Math.max(1, Number(reqChapter))
+        : maxChapter + 1;
+      const charFilter = String(url.searchParams.get('character') || '').trim();
+      const charSet = new Set(events.map((ev) => ev?.character).filter((c) => typeof c === 'string' && c.trim()));
+      const snapshots = sliceCharacterTimelineBefore(
+        timeline,
+        targetChapter,
+        charFilter ? [charFilter] : [],
+      );
+      const filteredEvents = events
+        .filter((ev) => ev && typeof ev === 'object' && (!charFilter || ev.character === charFilter))
+        .filter((ev) => Number(ev.chapter) < targetChapter)
+        .sort((a, b) => Number(b.chapter) - Number(a.chapter));
+      json(200, {
+        exists: true,
+        targetChapter,
+        maxChapter,
+        characters: [...charSet].sort((a, b) => a.localeCompare(b, 'zh-Hans-CN')),
+        snapshots,
+        events: filteredEvents,
+        warnings: schema.warnings,
+      });
+      return true;
+    }
+
+    // 6.6 分层摘要（summaries/：卷摘要 / 弧摘要 / 筹备包 / 其他）
+    const sumMatch = pathname.match(/^\/api\/studio\/projects\/([a-f\d]{20})\/summaries$/);
+    if (sumMatch && req.method === 'GET') {
+      const resolved = await resolveProjectDir(catalog, sumMatch[1]);
+      if (!resolved) { json(404, { error: '作品不存在' }); return true; }
+      const sumDir = path.join(resolved.projectDir, 'summaries');
+      const reqPath = url.searchParams.get('path');
+      if (reqPath) {
+        const normalizedRel = normalizeNewlines(reqPath).replace(/^\/+/, '');
+        if (!normalizedRel.startsWith('summaries/') || !normalizedRel.endsWith('.md')) {
+          json(403, { error: '仅允许读取 summaries/ 目录下的 Markdown 文件' });
+          return true;
+        }
+        const safe = assertInside(sumDir, path.join(resolved.projectDir, normalizedRel));
+        if (!(await fileExists(safe))) { json(404, { error: '摘要文件不存在' }); return true; }
+        json(200, { path: normalizedRel, name: path.basename(safe, '.md'), text: await fs.readFile(safe, 'utf8') });
+        return true;
+      }
+      const buckets = { volumes: [], arcs: [], preps: [], others: [] };
+      if (await fileExists(sumDir)) {
+        const entries = (await fs.readdir(sumDir, { withFileTypes: true }))
+          .filter((e) => e.isFile() && e.name.endsWith('.md'))
+          .sort((a, b) => a.name.localeCompare(b.name));
+        for (const entry of entries) {
+          const full = assertInside(sumDir, path.join(sumDir, entry.name));
+          const st = await fs.stat(full);
+          const item = { path: `summaries/${entry.name}`, name: path.basename(entry.name, '.md'), size: st.size, mtime: st.mtime.toISOString() };
+          const lower = entry.name.toLowerCase();
+          if (lower.includes('-prep')) buckets.preps.push(item);
+          else if (lower.startsWith('vol-')) buckets.volumes.push(item);
+          else if (lower.startsWith('arc-')) buckets.arcs.push(item);
+          else buckets.others.push(item);
+        }
+      }
+      json(200, { exists: await fileExists(sumDir), ...buckets });
+      return true;
+    }
+
+    // 6.7 一站式健康体检（复用 settlement / lint:wiki / seam 纯函数）
+    const healthMatch = pathname.match(/^\/api\/studio\/projects\/([a-f\d]{20})\/health$/);
+    if (healthMatch && req.method === 'GET') {
+      const resolved = await resolveProjectDir(catalog, healthMatch[1]);
+      if (!resolved) { json(404, { error: '作品不存在' }); return true; }
+      const [settlement, wikiLint, seamAll] = await Promise.all([
+        checkAllFinalizedSettlements(resolved.projectDir),
+        lintBookWiki(resolved.projectDir),
+        buildAllWrittenSeamCards(resolved.projectDir, { paragraphs: 2 }),
+      ]);
+      const failedSettlements = (settlement.results || [])
+        .filter((r) => !r.passed || (r.issues || []).length > 0)
+        .map((r) => ({ chapterNumber: r.chapterNumber, passed: r.passed, issues: r.issues }));
+      const seamWarnings = (seamAll.cards || [])
+        .filter((c) => (c.warnings || []).length > 0)
+        .map((c) => ({ fromChapter: c.previousChapter, toChapter: c.targetChapter, warnings: c.warnings }));
+      json(200, {
+        checkedAt: new Date().toISOString(),
+        settlement: {
+          passed: settlement.passed,
+          checkedCount: settlement.checkedCount,
+          passedCount: (settlement.results || []).filter((r) => r.passed).length,
+          issues: failedSettlements,
+        },
+        wikiLint,
+        seamSummary: {
+          pairCount: seamAll.pairCount ?? 0,
+          ok: seamAll.ok ?? true,
+          warningCount: seamAll.warningCount ?? 0,
+          items: seamWarnings,
+        },
+      });
+      return true;
+    }
+
+    // 6.8 单章蓝图写作合同（sceneTime / openingBridge / mustInclude / mustAvoid / hook）
+    const contractMatch = pathname.match(/^\/api\/studio\/projects\/([a-f\d]{20})\/chapter-contract$/);
+    if (contractMatch && req.method === 'GET') {
+      const resolved = await resolveProjectDir(catalog, contractMatch[1]);
+      if (!resolved) { json(404, { error: '作品不存在' }); return true; }
+      const num = Number(url.searchParams.get('chapter'));
+      if (!Number.isFinite(num) || num <= 0) { json(400, { error: '请提供有效章节号' }); return true; }
+      const planPath = path.join(resolved.projectDir, '02-写作计划.json');
+      const plan = (await fileExists(planPath)) ? await readJson(planPath) : { chapters: [] };
+      const ch = (plan.chapters ?? []).find((c) => Number(c.number ?? c.chapterNumber) === num) ?? null;
+      if (!ch) { json(200, { exists: false, chapterNumber: num }); return true; }
+      json(200, {
+        exists: true,
+        chapterNumber: num,
+        title: ch.title || '',
+        status: ch.status || 'pending',
+        locked: Boolean(ch.locked),
+        sceneTime: ch.sceneTime ?? null,
+        openingBridge: ch.openingBridge ?? null,
+        mustInclude: Array.isArray(ch.mustInclude) ? ch.mustInclude : [],
+        mustAvoid: Array.isArray(ch.mustAvoid) ? ch.mustAvoid : [],
+        hook: ch.hook ?? null,
+        characters: Array.isArray(ch.characters) ? ch.characters : [],
+      });
+      return true;
+    }
+
+    // 6.9 通用创作方法论只读入口（严格白名单限定 docs/knowledge/*.md）
+    const kbMatch = pathname.match(/^\/api\/studio\/knowledge$/);
+    if (kbMatch && req.method === 'GET') {
+      const kbDir = path.join(REPO_ROOT, 'docs', 'knowledge');
+      if (!(await fileExists(kbDir))) {
+        json(200, { files: [] });
+        return true;
+      }
+      const reqFile = url.searchParams.get('file');
+      if (reqFile) {
+        if (reqFile.includes('/') || reqFile.includes('\\') || !reqFile.endsWith('.md')) {
+          json(403, { error: '仅允许读取 knowledge 目录下的 Markdown 文档' });
+          return true;
+        }
+        const safe = assertInside(kbDir, path.join(kbDir, reqFile));
+        if (!(await fileExists(safe))) { json(404, { error: '方法论文档不存在' }); return true; }
+        json(200, { file: reqFile, title: path.basename(reqFile, '.md'), text: await fs.readFile(safe, 'utf8') });
+        return true;
+      }
+      const entries = (await fs.readdir(kbDir, { withFileTypes: true }))
+        .filter((e) => e.isFile() && e.name.endsWith('.md'))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      const files = [];
+      for (const entry of entries) {
+        const full = assertInside(kbDir, path.join(kbDir, entry.name));
+        const text = await fs.readFile(full, 'utf8');
+        const heading = (text.match(/^#\s+(.+)$/m)?.[1] || path.basename(entry.name, '.md')).trim();
+        files.push({ file: entry.name, title: heading });
+      }
+      json(200, { files });
       return true;
     }
 

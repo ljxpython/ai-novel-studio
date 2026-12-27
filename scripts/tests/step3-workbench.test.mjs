@@ -315,3 +315,116 @@ test('studio workbench APIs: status, lock, prose-check, reviews, foreshadow, wik
     }
   });
 });
+
+test('batch2 workbench APIs: timeline, summaries, health, chapter-contract, knowledge and traversal guards', async () => {
+  await withTempWorkspace(async (workspace) => {
+    const bookDir = path.join(workspace, '透视样书');
+    await fs.mkdir(path.join(bookDir, 'wiki', 'characters'), { recursive: true });
+    await fs.mkdir(path.join(bookDir, 'summaries'), { recursive: true });
+    const ch1 = `# 第1章 起雾\n\n${'他推开旧门走进海雾里。'.repeat(12)}\n`;
+    const ch2 = `# 第2章 回响\n\n${'窗台铜表停在三点十四。'.repeat(12)}\n`;
+    await fs.writeFile(path.join(bookDir, '第0001章-起雾.md'), ch1, 'utf8');
+    await fs.writeFile(path.join(bookDir, '第0002章-回响.md'), ch2, 'utf8');
+    await fs.writeFile(
+      path.join(bookDir, '02-写作计划.json'),
+      JSON.stringify({
+        minWordsPerChapter: 50,
+        chapters: [
+          {
+            chapterNumber: 1,
+            title: '起雾',
+            sceneTime: '第1天·雾晨',
+            status: 'finalized',
+            locked: false,
+            content_hash: sha256(ch1),
+            filePath: '第0001章-起雾.md',
+            characters: ['罗兰'],
+            mustInclude: ['初见旧账'],
+            mustAvoid: ['禁剧透终局'],
+            hook: '底部出现陌生副印',
+          },
+          {
+            chapterNumber: 2,
+            title: '回响',
+            sceneTime: '第1天·上午',
+            openingBridge: '紧接副印线索追查',
+            status: 'draft',
+            locked: false,
+            content_hash: sha256(ch2),
+            filePath: '第0002章-回响.md',
+          },
+        ],
+      }, null, 2),
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(bookDir, '99-章节摘要.md'),
+      '# 章节摘要\n\n## 第1章 起雾\n罗兰入局查验旧账并发现异常副印。\n',
+      'utf8',
+    );
+    await fs.writeFile(path.join(bookDir, 'summaries', 'vol-01.md'), '# 第1卷摘要\n卷一铺网。', 'utf8');
+    await fs.writeFile(path.join(bookDir, 'summaries', 'arc-001.md'), '# 第1弧摘要\n弧一结案。', 'utf8');
+    await fs.writeFile(path.join(bookDir, 'summaries', 'vol-02-prep.md'), '# 第2卷筹备\n筹备清单。', 'utf8');
+    await fs.writeFile(
+      path.join(bookDir, '05-角色状态时间线.json'),
+      JSON.stringify({
+        events: [
+          { chapter: 1, character: '罗兰', location: '审计局', inventory_or_money: '5镑' },
+          { chapter: 5, character: '罗兰', location: '灯塔', inventory_or_money: '50镑' },
+        ],
+      }, null, 2),
+      'utf8',
+    );
+    await fs.writeFile(path.join(bookDir, 'wiki', 'index.md'), '# 索引\n- [[罗兰]]\n', 'utf8');
+    await fs.writeFile(path.join(bookDir, 'wiki', 'log.md'), '# 日志\n- 第1章 定稿 Ingest：罗兰。\n', 'utf8');
+    await fs.writeFile(path.join(bookDir, 'wiki', 'characters', '罗兰.md'), '# 罗兰\n主角。\n', 'utf8');
+
+    const wb = await startWorkbench({ workspace, intervalMs: 0 });
+    try {
+      const meta = await (await fetch(`${wb.url}api/projects`)).json();
+      const id = meta.projects[0].id;
+
+      // 1. timeline 防剧透切片（chapter=3 时看不到第 5 章）
+      const tl = await (await fetch(`${wb.url}api/studio/projects/${id}/timeline?chapter=3&character=${encodeURIComponent('罗兰')}`)).json();
+      assert.equal(tl.exists, true);
+      assert.equal(tl.snapshots['罗兰'].location, '审计局');
+      assert.equal(tl.snapshots['罗兰'].asOfChapter, 1);
+      assert.equal(tl.warnings.length, 0);
+
+      // 2. summaries 分层分类与路径穿越拦截
+      const sumList = await (await fetch(`${wb.url}api/studio/projects/${id}/summaries`)).json();
+      assert.equal(sumList.volumes.length, 1);
+      assert.equal(sumList.arcs.length, 1);
+      assert.equal(sumList.preps.length, 1);
+      const sumDoc = await (await fetch(`${wb.url}api/studio/projects/${id}/summaries?path=${encodeURIComponent('summaries/vol-01.md')}`)).json();
+      assert.match(sumDoc.text, /卷一铺网/);
+      const sumBad = await fetch(`${wb.url}api/studio/projects/${id}/summaries?path=${encodeURIComponent('summaries/../02-写作计划.json')}`);
+      assert.equal(sumBad.status, 403);
+
+      // 3. health 体检聚合
+      const health = await (await fetch(`${wb.url}api/studio/projects/${id}/health`)).json();
+      assert.equal(health.settlement.passed, true);
+      assert.equal(health.settlement.passedCount, 1);
+      assert.equal(health.wikiLint.passed, true);
+      assert.equal(health.seamSummary.pairCount, 1);
+
+      // 4. chapter-contract 单章蓝图合同
+      const cc = await (await fetch(`${wb.url}api/studio/projects/${id}/chapter-contract?chapter=1`)).json();
+      assert.equal(cc.exists, true);
+      assert.equal(cc.sceneTime, '第1天·雾晨');
+      assert.deepEqual(cc.mustInclude, ['初见旧账']);
+      assert.equal(cc.hook, '底部出现陌生副印');
+
+      // 5. knowledge 方法论白名单与穿越拦截
+      const kbList = await (await fetch(`${wb.url}api/studio/knowledge`)).json();
+      assert.ok(kbList.files.some((f) => f.file === 'ENGAGING_STORY_METHODS.md'));
+      assert.ok(kbList.files.some((f) => f.file === 'TWIST_AND_ENDGAME_ARCHITECTURE.md'));
+      const kbDoc = await (await fetch(`${wb.url}api/studio/knowledge?file=ENGAGING_STORY_METHODS.md`)).json();
+      assert.match(kbDoc.text, /承诺/);
+      const kbBad = await fetch(`${wb.url}api/studio/knowledge?file=${encodeURIComponent('../PLAN.md')}`);
+      assert.equal(kbBad.status, 403);
+    } finally {
+      await wb.close();
+    }
+  });
+});

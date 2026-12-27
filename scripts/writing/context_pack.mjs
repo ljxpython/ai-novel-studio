@@ -95,6 +95,35 @@ export async function retrieveKnowledge(query, scope) {
     .slice(0, limit);
 }
 
+export function validateCharacterTimeline(timeline) {
+  const warnings = [];
+  if (!timeline || typeof timeline !== 'object') {
+    return { valid: true, warnings };
+  }
+  if (!Array.isArray(timeline.events)) {
+    warnings.push('05-角色状态时间线.json 缺少 events 数组，无法抽取角色硬事实。');
+    return { valid: false, warnings };
+  }
+  timeline.events.forEach((ev, idx) => {
+    if (!ev || typeof ev !== 'object') {
+      warnings.push(`events[${idx}] 不是对象，已跳过。`);
+      return;
+    }
+    const ch = Number(ev.chapter);
+    if (!Number.isFinite(ch)) {
+      warnings.push(`events[${idx}] 缺少有效 numeric chapter 字段。`);
+    }
+    if (ev.characters && typeof ev.characters === 'object' && !Array.isArray(ev.characters)) {
+      warnings.push(`events[${idx}]（第 ${Number.isFinite(ch) ? ch : '?'} 章）使用了嵌套 characters 对象；context:pack 仅读取扁平结构 { chapter, character, location, status, known_facts, unknown_or_misbelief, inventory_or_money }。`);
+      return;
+    }
+    if (typeof ev.character !== 'string' || !ev.character.trim()) {
+      warnings.push(`events[${idx}]（第 ${Number.isFinite(ch) ? ch : '?'} 章）缺少非空 character 字符串字段，已跳过。`);
+    }
+  });
+  return { valid: warnings.length === 0, warnings };
+}
+
 export function sliceCharacterTimelineBefore(timeline, targetChapter, characterFilter = []) {
   const events = Array.isArray(timeline?.events) ? timeline.events : [];
   const allow = characterFilter.length > 0 ? new Set(characterFilter) : null;
@@ -130,9 +159,10 @@ function extractCalibrationExcerpt(styleMarkdown, maxChars = 1800) {
   return normalized.slice(marker, marker + maxChars).trim();
 }
 
-function extractCoreContract(bookMeta, outlineMarkdown, maxChars = 300) {
+function extractCoreContract(bookMeta, outlineMarkdown, maxChars = null) {
+  const limit = Number.isFinite(maxChars) && maxChars > 0 ? maxChars : null;
   const fromBook = typeof bookMeta?.coreContract === 'string' ? bookMeta.coreContract.trim() : '';
-  if (fromBook) return fromBook.slice(0, maxChars).trim();
+  if (fromBook) return limit ? fromBook.slice(0, limit).trim() : fromBook;
   if (!outlineMarkdown) return '';
   const normalized = normalizeNewlines(outlineMarkdown);
   const headingMatch = normalized.match(/^##\s+核心契约[^\n]*\n/m);
@@ -141,7 +171,7 @@ function extractCoreContract(bookMeta, outlineMarkdown, maxChars = 300) {
   const rest = normalized.slice(start);
   const nextHeading = rest.search(/^##\s+/m);
   const section = (nextHeading === -1 ? rest : rest.slice(0, nextHeading)).trim();
-  return section.slice(0, maxChars).trim();
+  return limit ? section.slice(0, limit).trim() : section;
 }
 
 export function parseChapterSummariesBefore(summaryMarkdown, targetChapter, limit = 5) {
@@ -170,7 +200,11 @@ export async function buildContextPack(bookDir, targetChapter, options = {}) {
   const bookPath = path.join(bookDir, 'book.json');
   const bookMeta = (await fileExists(bookPath)) ? await readJson(bookPath) : null;
   const outlineDoc = await readTextIfExists(path.join(bookDir, '01-大纲.md'));
-  const coreContract = extractCoreContract(bookMeta, outlineDoc, Number(options.coreContractMaxChars ?? 300));
+  const coreContract = extractCoreContract(
+    bookMeta,
+    outlineDoc,
+    options.coreContractMaxChars !== undefined ? Number(options.coreContractMaxChars) : null,
+  );
 
   const planPath = path.join(bookDir, '02-写作计划.json');
   const plan = (await fileExists(planPath)) ? await readJson(planPath) : { chapters: [] };
@@ -184,6 +218,7 @@ export async function buildContextPack(bookDir, targetChapter, options = {}) {
 
   const timelinePath = path.join(bookDir, '05-角色状态时间线.json');
   const timeline = (await fileExists(timelinePath)) ? await readJson(timelinePath) : null;
+  const timelineCheck = timeline ? validateCharacterTimeline(timeline) : { valid: true, warnings: [] };
   const characterHardFacts = timeline ? sliceCharacterTimelineBefore(timeline, targetChapter, characters) : {};
 
   const foreshadowPath = path.join(bookDir, '04-伏笔账本.json');
@@ -267,6 +302,7 @@ export async function buildContextPack(bookDir, targetChapter, options = {}) {
     },
     chapterPlan: chapterEntry,
     characterHardFacts,
+    timelineWarnings: timelineCheck.warnings,
     foreshadowAlerts,
     upcomingRevealBeats,
     hardRules,

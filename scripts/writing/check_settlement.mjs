@@ -9,6 +9,7 @@ import {
   readJson,
   sha256,
 } from './lib/common.mjs';
+import { validateCharacterTimeline } from './context_pack.mjs';
 
 function extractSummaryBody(summaryMarkdown, chapterNumber) {
   const normalized = normalizeNewlines(summaryMarkdown);
@@ -121,6 +122,17 @@ export async function checkChapterSettlement(bookDir, chapterNumber, options = {
   const timelinePath = path.join(bookDir, '05-角色状态时间线.json');
   if (await fileExists(timelinePath)) {
     const timeline = await readJson(timelinePath);
+    const schemaCheck = validateCharacterTimeline(timeline);
+    checks.timelineValid = schemaCheck.valid;
+    if (!schemaCheck.valid) {
+      for (const msg of schemaCheck.warnings) {
+        issues.push({
+          severity: options.strictTimeline ? 'error' : 'warning',
+          code: 'invalid_timeline_schema',
+          message: msg,
+        });
+      }
+    }
     const hasEvent = Array.isArray(timeline?.events)
       && timeline.events.some((ev) => Number(ev.chapter) === num);
     checks.timelineEventRecorded = hasEvent;
@@ -181,6 +193,7 @@ async function main() {
     const options = {
       minWords: flags['min-words'] !== undefined ? Number(flags['min-words']) : undefined,
       requireWikiLog: !flags['skip-wiki-log'],
+      strictTimeline: Boolean(flags['strict-timeline']),
     };
     const report = flags['all-finalized']
       ? await checkAllFinalizedSettlements(bookDir, options)

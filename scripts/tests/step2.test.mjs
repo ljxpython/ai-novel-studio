@@ -17,7 +17,9 @@ import {
   parseChapterSummariesBefore,
   retrieveKnowledge,
   sliceCharacterTimelineBefore,
+  validateCharacterTimeline,
 } from '../writing/context_pack.mjs';
+import { createBookProject } from '../writing/studio_project.mjs';
 import { checkAllFinalizedSettlements, checkChapterSettlement } from '../writing/check_settlement.mjs';
 import { buildAllWrittenSeamCards, buildSeamCard } from '../writing/check_seam.mjs';
 import { lintBookWiki } from '../writing/lint_wiki.mjs';
@@ -210,6 +212,30 @@ test('check_foreshadow: detects overdue, due_now, and dormant clues while ignori
     revealReport.upcomingReveals.map((r) => `${r.targetChapter}:${r.urgency}`),
     ['16:missed', '17:now', '19:upcoming'],
   );
+
+  // 含远期 revealPlan 台阶且无错漏台阶的跨卷长伏笔：不应误报 dormant 噪音
+  const longRangeLedger = {
+    dormantThresholdChapters: 8,
+    items: [
+      {
+        id: 'lr1',
+        title: '锚桩渗漏毒苔',
+        plantedChapter: 1,
+        lastMentionedChapter: 1,
+        expectedResolveChapter: 460,
+        status: 'open',
+        revealPlan: [
+          { chapter: 1, stage: '暗埋', hint: '已完成', done: true },
+          { chapter: 185, stage: '再现', hint: '地下私渠再见', done: false },
+          { chapter: 460, stage: '引爆', hint: '卷五收网', done: false },
+        ],
+      },
+    ],
+  };
+  const longRangeReport = checkForeshadowLedger(longRangeLedger, 25);
+  assert.equal(longRangeReport.stats.dormant, 0);
+  assert.equal(longRangeReport.stats.scheduledLongRange, 1);
+  assert.equal(longRangeReport.findings.length, 0);
 });
 
 test('context_pack: enforces temporal fence (maxChapter < N) and puts voice anchors at the end', async () => {
@@ -300,6 +326,17 @@ test('context_pack: injects coreContract, layered vol/arc summaries, and tempora
     assert.deepEqual(pack.recentChapterSummaries.map((r) => r.chapter), [2, 3, 4, 5, 6]);
     const keys = Object.keys(pack);
     assert.equal(keys[keys.length - 1], 'voiceAnchors');
+
+    // coreContract 默认不再静默截断 300 字，防止末尾底线/禁区丢失
+    const longTail = '【底线】绝不拿活人替自己填账。';
+    await fs.writeFile(
+      path.join(dir, 'book.json'),
+      JSON.stringify({ coreContract: `${'规则'.repeat(200)}${longTail}` }),
+      'utf8',
+    );
+    const longPack = await buildContextPack(dir, 7);
+    assert.ok(longPack.coreContract.endsWith(longTail));
+    assert.ok(longPack.coreContract.length > 300);
   });
 });
 
@@ -486,5 +523,37 @@ test('export_fanqie: splits long narration into short paragraphs without breakin
     const exported = await fs.readFile(out, 'utf8');
     assert.match(exported, /第1章 一/);
     assert.doesNotMatch(exported, /草稿二/);
+  });
+});
+
+test('studio_project & validateCharacterTimeline: preserves full coreContract, scaffolds fields, and warns on nested timeline', async () => {
+  await withTempDir(async (dir) => {
+    const longContract = `${'总主旨与底线'.repeat(60)}【终局】永久买断堤坝。`;
+    const created = await createBookProject(dir, {
+      title: '测试长契约',
+      includeSample: true,
+      coreContract: longContract,
+    });
+    const book = await readJson(path.join(created.path, 'book.json'));
+    assert.equal(book.coreContract, longContract);
+    assert.ok(book.coreContract.length > 300);
+
+    const plan = await readJson(path.join(created.path, '02-写作计划.json'));
+    assert.equal(plan.chapters[0].sceneTime, '第1天·雨夜');
+    assert.ok(Array.isArray(plan.chapters[0].mustInclude) && plan.chapters[0].mustInclude.length > 0);
+    assert.ok(typeof plan.chapters[1].openingBridge === 'string' && plan.chapters[1].openingBridge.length > 0);
+
+    const ledger = await readJson(path.join(created.path, '04-伏笔账本.json'));
+    assert.ok(Array.isArray(ledger.items[0].revealPlan) && ledger.items[0].revealPlan.length >= 2);
+
+    const hardRules = await readJson(path.join(created.path, '06-硬数字与规则表.json'));
+    assert.ok(hardRules.hardFacts && typeof hardRules.hardFacts === 'object' && Object.keys(hardRules.hardFacts).length > 0);
+
+    // 嵌套 characters 对象应被显式告警，防止静默返回空对象
+    const badCheck = validateCharacterTimeline({
+      events: [{ chapter: 1, characters: { 林澈: { location: '出租屋' } } }],
+    });
+    assert.equal(badCheck.valid, false);
+    assert.ok(badCheck.warnings.some((w) => w.includes('嵌套 characters 对象')));
   });
 });

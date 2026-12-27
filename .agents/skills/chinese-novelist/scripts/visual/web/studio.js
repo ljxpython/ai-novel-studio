@@ -2,7 +2,8 @@ import { escapeHtml as e, renderMarkdown } from './markdown.js';
 
 const LABELS = {
   sev: { critical: '严重', high: '须改', medium: '建议', low: '提示' },
-  fs: { overdue: '逾期', dormant: '沉寂', due_now: '当章', resolved: '已收', open: '进行中' },
+  fs: { overdue: '逾期', dormant: '沉寂', due_now: '当章', resolved: '已收', open: '进行中', scheduled: '潜伏' },
+  reveal: { missed: '漏过', now: '本章', upcoming: '临近', done: '已埋', future: '远期' },
   rev: { revise: '修稿', logic: '逻辑', foreshadow: '伏笔', note: '备注' },
   task: {
     write_chapter: '写新章节',
@@ -43,9 +44,16 @@ const state = {
   activePage: null, // null | 'overview' | 'ledger' | 'collab'
   overviewData: null,
   collabTab: 'dialogues', // 'dialogues' | 'inbox'
-  ledgerTab: 'foreshadow', // 'foreshadow' | 'rules' | 'wiki'
+  ledgerTab: 'plot', // 'characters' | 'plot' | 'rules' | 'wiki'
+  libCharSub: 'gallery', // 'gallery' | 'timeline' | 'raw'
+  libPlotSub: 'foreshadow', // 'foreshadow' | 'summaries' | 'outline'
+  libRuleSub: 'terms', // 'terms' | 'style'
+  outlineDoc: null,
+  styleDoc: null,
+  peopleDoc: null,
+  summaryDocMain: null,
   drawerOpen: false,
-  drawerTab: 'prose', // 'prose' | 'diff' | 'reviews'
+  drawerTab: 'prose', // 'prose' | 'contract' | 'diff' | 'reviews'
   mobilePreview: false,
   selectedInboxType: 'write_chapter',
   selectedReviewType: 'revise',
@@ -54,12 +62,13 @@ const state = {
   mobileThreadOpen: false,
   newThreadOpen: false,
   proseReport: null,
+  chapterContract: null,
   diffData: null,
   diffMode: 'changed', // 'changed' | 'all'
   pipelineData: null,
   pipelineProjectId: null,
   activeStageId: null,
-  charViewMode: 'gallery', // 'gallery' | 'raw'
+  charViewMode: 'gallery', // 'gallery' | 'dossier' | 'raw'
   charFilter: 'all', // 'all' | 'avatar' | 'core'
   charQuery: '',
   charData: null,
@@ -69,6 +78,15 @@ const state = {
   dialogues: { threads: [], unreadCount: 0, openThreads: 0 },
   inboxTasks: [],
   foreshadow: null,
+  timelineData: null,
+  timelineChapter: '',
+  timelineChar: '',
+  healthData: null,
+  summariesData: null,
+  summariesProjectId: null,
+  activeSummaryDoc: null,
+  knowledgeList: null,
+  activeKnowledgeDoc: null,
   hardRules: null,
   wikiFiles: [],
   wikiPage: null,
@@ -200,32 +218,37 @@ async function resolveCurrentContext() {
 
 function mountHeaderOverviewButton() {
   const row = document.querySelector('#book-header .book-title-row');
-  if (!row || !state.projectId) return;
-  let btn = row.querySelector('.studio-ov-btn');
-  if (!btn) {
-    btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'ghost-btn studio-ov-btn';
-    btn.dataset.studioAct = 'open-page';
-    btn.dataset.page = 'overview';
-    btn.textContent = '扉页';
-    row.appendChild(btn);
-  }
-  btn.setAttribute('aria-pressed', String(state.activePage === 'overview'));
+  if (!row) return;
+  row.querySelector('.studio-ov-btn')?.remove();
 }
 
 function mountSidebarNewButton() {
-  if (document.getElementById('studio-side-new')) return;
-  const wsBtn = document.getElementById('workspace-label');
-  if (!wsBtn || !wsBtn.parentNode) return;
-  const btn = document.createElement('button');
-  btn.id = 'studio-side-new';
-  btn.type = 'button';
-  btn.className = 'studio-side-new';
-  btn.title = '新建作品';
-  btn.dataset.studioAct = 'new-book';
-  btn.innerHTML = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg><span class="studio-label">新建作品</span>';
-  wsBtn.insertAdjacentElement('afterend', btn);
+  if (!document.getElementById('studio-side-new')) {
+    const wsBtn = document.getElementById('workspace-label');
+    if (wsBtn && wsBtn.parentNode) {
+      const btn = document.createElement('button');
+      btn.id = 'studio-side-new';
+      btn.type = 'button';
+      btn.className = 'studio-side-new';
+      btn.title = '新建作品';
+      btn.dataset.studioAct = 'new-book';
+      btn.innerHTML = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg><span class="studio-label">新建作品</span>';
+      wsBtn.insertAdjacentElement('afterend', btn);
+    }
+  }
+  if (!document.getElementById('studio-side-kb')) {
+    const newBtn = document.getElementById('studio-side-new');
+    if (newBtn && newBtn.parentNode) {
+      const kbBtn = document.createElement('button');
+      kbBtn.id = 'studio-side-kb';
+      kbBtn.type = 'button';
+      kbBtn.className = 'studio-side-kb';
+      kbBtn.title = '创作方法论';
+      kbBtn.dataset.studioAct = 'open-knowledge';
+      kbBtn.innerHTML = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2.5h7a2 2 0 0 1 2 2v9H5a2 2 0 0 0-2 2z"/><path d="M3 13.5a2 2 0 0 1 2-2h7"/></svg><span class="studio-label">创作方法论</span>';
+      newBtn.insertAdjacentElement('afterend', kbBtn);
+    }
+  }
 }
 
 function mountNavTabs() {
@@ -243,11 +266,12 @@ function mountNavTabs() {
   for (const { el: nav, isMobile } of targets) {
     if (!nav || !state.projectId) continue;
     if (!isMobile && nav.hidden) continue;
-    // 手机底栏：把容易误跳沉浸阅读的「正文」改为「扉页」（想看哪章直接在「进度」里点具体章节，或从扉页点继续阅读）
+    // 隐藏原版按 .md 格式拆出的「资料」导航入口，统一合流进按内容维度组织的「资料库」
+    nav.querySelectorAll('a.view-tab[data-view="docs"]').forEach((a) => { a.hidden = true; });
     if (isMobile) {
       const shortMap = { progress: '进度', read: '正文', docs: '资料', report: '报告' };
       nav.querySelectorAll('a.view-tab[data-view]').forEach((a) => {
-        if (a.dataset.view === 'read') {
+        if (a.dataset.view === 'read' || a.dataset.view === 'docs') {
           a.hidden = true;
           return;
         }
@@ -255,7 +279,7 @@ function mountNavTabs() {
         if (short && a.textContent !== short) a.textContent = short;
       });
     }
-    if (nav.dataset.studioSig === sig && nav.querySelectorAll('.studio-nav-tab').length === (isMobile ? 3 : 2)) {
+    if (nav.dataset.studioSig === sig && nav.querySelectorAll('.studio-nav-tab').length === 3) {
       if (state.activePage) {
         nav.querySelectorAll('a.view-tab[aria-current="page"]').forEach((a) => a.removeAttribute('aria-current'));
       }
@@ -264,23 +288,21 @@ function mountNavTabs() {
     nav.dataset.studioSig = sig;
     nav.querySelectorAll('.studio-nav-tab').forEach((el) => el.remove());
 
-    if (isMobile) {
-      const ovBtn = document.createElement('button');
-      ovBtn.type = 'button';
-      ovBtn.className = 'view-tab studio-nav-tab';
-      ovBtn.dataset.studioAct = 'open-page';
-      ovBtn.dataset.page = 'overview';
-      ovBtn.textContent = '扉页';
-      if (state.activePage === 'overview') ovBtn.setAttribute('aria-current', 'page');
-      nav.prepend(ovBtn);
-    }
+    const ovBtn = document.createElement('button');
+    ovBtn.type = 'button';
+    ovBtn.className = 'view-tab studio-nav-tab';
+    ovBtn.dataset.studioAct = 'open-page';
+    ovBtn.dataset.page = 'overview';
+    ovBtn.textContent = '扉页';
+    if (state.activePage === 'overview') ovBtn.setAttribute('aria-current', 'page');
+    nav.prepend(ovBtn);
 
     const ledgerBtn = document.createElement('button');
     ledgerBtn.type = 'button';
     ledgerBtn.className = 'view-tab studio-nav-tab';
     ledgerBtn.dataset.studioAct = 'open-page';
     ledgerBtn.dataset.page = 'ledger';
-    ledgerBtn.innerHTML = `账本${fsWarn ? `<span class="studio-dot" title="有 ${fsWarn} 条逾期或沉寂伏笔"></span>` : ''}`;
+    ledgerBtn.innerHTML = `资料库${fsWarn ? `<span class="studio-dot" title="有 ${fsWarn} 条逾期或沉寂伏笔"></span>` : ''}`;
     if (state.activePage === 'ledger') ledgerBtn.setAttribute('aria-current', 'page');
 
     const collabBtn = document.createElement('button');
@@ -376,7 +398,7 @@ function renderDrawer() {
   document.documentElement.classList.toggle('studio-drawer-open', show);
   if (!show) return;
 
-  const tabs = [['prose', '质检'], ['diff', '改动'], ['reviews', '批注']];
+  const tabs = [['prose', '质检'], ['contract', '合同'], ['diff', '改动'], ['reviews', '批注']];
   drawer.innerHTML = `
     <span class="studio-sheet-handle" aria-hidden="true"></span>
     <div class="studio-drawer-head">
@@ -541,7 +563,9 @@ async function loadPipelineData() {
     state.pipelineData = await apiJson(`/api/studio/projects/${state.projectId}/pipeline`);
     state.pipelineProjectId = state.projectId;
     mountPipelineBoard();
-  } catch {}
+  } catch (err) {
+    toast(`阶段看板加载失败：${err.message}`);
+  }
 }
 
 async function loadCharactersData() {
@@ -550,7 +574,146 @@ async function loadCharactersData() {
     state.charData = await apiJson(`/api/studio/projects/${state.projectId}/characters`);
     state.charProjectId = state.projectId;
     mountCharacterGallery();
-  } catch {}
+  } catch (err) {
+    toast(`人物档案加载失败：${err.message}`);
+  }
+}
+
+function isSummariesDocsRoute() {
+  const r = parseRoute();
+  return Boolean(!state.activePage && r.projectId && r.view === 'docs' && r.docId === 'summaries');
+}
+
+function mountSummariesPanel() {
+  const host = document.getElementById('content');
+  const existing = document.getElementById('studio-summaries-panel');
+  if (!isSummariesDocsRoute() || !state.summariesData || !host) {
+    if (existing) existing.remove();
+    return;
+  }
+  const data = state.summariesData;
+  const groups = [
+    ['卷总摘要（vol-*）', data.volumes || []],
+    ['单元弧摘要（arc-*）', data.arcs || []],
+    ['卷前筹备包（*-prep）', data.preps || []],
+    ['其他折叠文档', data.others || []],
+  ].filter(([, list]) => list.length > 0);
+  if (!groups.length && !state.activeSummaryDoc) {
+    if (existing) existing.remove();
+    return;
+  }
+  let el = existing;
+  if (!el) {
+    el = document.createElement('section');
+    el.id = 'studio-summaries-panel';
+    el.className = 'studio-panel studio-summaries-panel';
+    host.prepend(el);
+  }
+  if (state.activeSummaryDoc) {
+    el.innerHTML = `
+      <div class="studio-card-top" style="margin-bottom:10px">
+        <button type="button" class="ghost-btn" data-studio-act="sum-close">← 收起分层摘要</button>
+        <span class="studio-card-meta">${e(state.activeSummaryDoc.path)}</span>
+      </div>
+      <div class="studio-wiki-doc"><div class="markdown">${renderMarkdown(state.activeSummaryDoc.text)}</div></div>
+    `;
+    return;
+  }
+  el.innerHTML = `
+    <p class="studio-panel-title">分层折叠摘要（summaries/）</p>
+    <div class="studio-sum-groups">
+      ${groups.map(([label, list]) => `
+        <div class="studio-sum-group">
+          <span class="studio-sum-label">${e(label)}</span>
+          <div class="studio-sum-chips">
+            ${list.map((it) => `<button type="button" class="ghost-btn studio-sum-chip" data-studio-act="sum-open" data-path="${e(it.path)}">${e(it.name)}</button>`).join('')}
+          </div>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+async function loadSummariesData() {
+  if (!state.projectId) return;
+  try {
+    state.summariesData = await apiJson(`/api/studio/projects/${state.projectId}/summaries`);
+    state.summariesProjectId = state.projectId;
+    mountSummariesPanel();
+  } catch (err) {
+    toast(`分层摘要加载失败：${err.message}`);
+  }
+}
+
+async function openKnowledgeModal(fileName = '') {
+  let dlg = document.getElementById('studio-kb-dialog');
+  if (!dlg) {
+    dlg = document.createElement('dialog');
+    dlg.id = 'studio-kb-dialog';
+    dlg.className = 'sheet-dialog studio-modal studio-kb-modal';
+    document.body.appendChild(dlg);
+  }
+  if (!state.knowledgeList) {
+    state.knowledgeList = (await apiJson('/api/studio/knowledge')).files || [];
+  }
+  const files = state.knowledgeList;
+  const target = fileName || state.activeKnowledgeDoc?.file || files.find((f) => f.file !== 'README.md')?.file || files[0]?.file || '';
+  if (target && state.activeKnowledgeDoc?.file !== target) {
+    state.activeKnowledgeDoc = await apiJson(`/api/studio/knowledge?file=${encodeURIComponent(target)}`);
+  }
+  const tabsHtml = files.map((f) => `<button type="button" class="doc-tab studio-nav-tab" data-studio-act="pick-kb" data-file="${e(f.file)}"${state.activeKnowledgeDoc?.file === f.file ? ' aria-current="true"' : ''}>${e(f.title.replace(/（.*?）$/, ''))}</button>`).join('');
+  dlg.innerHTML = `
+    <div class="studio-kb-head">
+      <div>
+        <h2>创作方法论</h2>
+        <p class="studio-modal-desc">来自仓库 <code>docs/knowledge/</code>，跨题材通用。</p>
+      </div>
+      <button type="button" class="ghost-btn" data-studio-act="close-kb">关闭</button>
+    </div>
+    ${files.length ? `<div class="studio-subtabs" role="tablist">${tabsHtml}</div><div class="studio-kb-body markdown">${renderMarkdown(state.activeKnowledgeDoc?.text || '')}</div>` : '<p class="studio-empty">未找到方法论文档。</p>'}
+  `;
+  if (!dlg.open) dlg.showModal();
+}
+
+function renderHealthSummaryHtml(health, compact = false) {
+  if (!health) {
+    return `<div class="studio-health-bar"><span class="studio-card-meta">点击右侧按钮运行定稿结账、Wiki 一致性与跨章接缝体检。</span><button type="button" class="ghost-btn" data-studio-act="refresh-health">运行体检</button></div>`;
+  }
+  const st = health.settlement || {};
+  const wl = health.wikiLint || {};
+  const ws = wl.stats || {};
+  const sm = health.seamSummary || {};
+  const wikiIssueTotal = (wl.issues || []).length;
+  const tiles = `
+    <div class="studio-tile-grid cols-3">
+      ${statTile('定稿结账', st.checkedCount ? `${st.passedCount}/${st.checkedCount}` : '—', st.passed ? '全部达标' : '存在缺失项', st.checkedCount ? (st.passed ? 'ok' : 'fail') : '')}
+      ${statTile('Wiki 体检', `${ws.totalPages ?? 0} 页`, wikiIssueTotal ? `${wikiIssueTotal} 处问题` : '零断链冲突', wikiIssueTotal ? 'fail' : 'ok')}
+      ${statTile('跨章接缝', `${sm.pairCount ?? 0} 对`, sm.warningCount ? `${sm.warningCount} 条提醒` : '字段齐全', sm.warningCount ? 'warn' : 'ok')}
+    </div>
+  `;
+  const issueLines = [];
+  for (const r of (st.issues || [])) {
+    for (const iss of (r.issues || [])) {
+      issueLines.push(`<div class="studio-health-issue is-${e(iss.severity)}">[结账 · 第${r.chapterNumber}章] ${e(iss.message)}</div>`);
+    }
+  }
+  for (const iss of (wl.issues || []).slice(0, compact ? 4 : 20)) {
+    issueLines.push(`<div class="studio-health-issue is-${e(iss.severity || 'error')}">[Wiki · ${e(iss.file || '')}] ${e(iss.message)}</div>`);
+  }
+  for (const item of (sm.items || []).slice(0, compact ? 3 : 12)) {
+    issueLines.push(`<div class="studio-health-issue is-warning">[接缝 · 第${item.fromChapter}→${item.toChapter}章] ${e((item.warnings || []).join('；'))}</div>`);
+  }
+  const ts = health.checkedAt ? health.checkedAt.slice(11, 19) : '';
+  return `
+    <div class="studio-panel studio-health-panel">
+      <div class="studio-card-top" style="margin-bottom:10px">
+        <span class="studio-panel-title" style="margin:0">工程健康体检${ts ? ` <small class="studio-card-meta">(${e(ts)})</small>` : ''}</span>
+        <button type="button" class="ghost-btn" data-studio-act="refresh-health">重新体检</button>
+      </div>
+      ${tiles}
+      ${issueLines.length ? `<div class="studio-health-issues">${issueLines.join('')}</div>` : '<p class="studio-card-note" style="margin-top:8px">结账、Wiki 链接与跨章接缝全部通过，无异常提醒。</p>'}
+    </div>
+  `;
 }
 
 function isPeopleDocsRoute() {
@@ -558,14 +721,18 @@ function isPeopleDocsRoute() {
   return Boolean(!state.activePage && r.projectId && ((r.view === 'docs' && (!r.docId || r.docId === 'people')) || r.view === 'people'));
 }
 
-function renderCharGridHtml(data) {
+function filterCharacters(data) {
   const q = state.charQuery.trim().toLowerCase();
-  const list = (data.characters || []).filter((c) => {
+  return (data.characters || []).filter((c) => {
     if (state.charFilter === 'avatar' && !c.avatarUrl) return false;
     if (state.charFilter === 'core' && c.tier !== 'core') return false;
-    if (q && !(`${c.name} ${c.role} ${c.personality} ${c.signature}`.toLowerCase().includes(q))) return false;
+    if (q && !(`${c.name} ${c.role} ${c.personality} ${c.signature} ${c.markdown || ''}`.toLowerCase().includes(q))) return false;
     return true;
   });
+}
+
+function renderCharGridHtml(data) {
+  const list = filterCharacters(data);
   if (!list.length) return '<p class="studio-empty">没有符合筛选条件的角色。</p>';
   return list.map((c) => {
     const media = c.avatarUrl
@@ -583,6 +750,76 @@ function renderCharGridHtml(data) {
       </button>
     `;
   }).join('');
+}
+
+function renderCharDossierHtml(data) {
+  const list = filterCharacters(data);
+  if (!list.length) return '<p class="studio-empty">没有符合筛选条件的角色。</p>';
+  const tiers = [
+    ['core', '核心角色'],
+    ['major', '重要配角'],
+    ['support', '其他角色'],
+  ];
+  const groups = tiers
+    .map(([key, label]) => ({ key, label, items: list.filter((c) => (c.tier || 'support') === key) }))
+    .filter((g) => g.items.length > 0);
+  const nameSet = new Set((data.characters || []).map((c) => c.name));
+  const linkify = (md) => renderWikiMarkdown(md || '').replace(
+    /<button type="button" class="studio-wikilink" data-studio-act="wiki-open" data-path="[^"]*">([^<]+)<\/button>/g,
+    (m, label) => (nameSet.has(label.trim())
+      ? `<button type="button" class="studio-wikilink" data-studio-act="open-char" data-name="${e(label.trim())}">${e(label.trim())}</button>`
+      : m),
+  );
+
+  const tocHtml = `
+    <aside class="studio-char-toc" aria-label="人物目录">
+      <p class="doc-toc-title">人物目录（${list.length}）</p>
+      ${groups.map((g) => `
+        <div class="studio-char-toc-group">
+          <span class="studio-char-toc-heading">${e(g.label)}（${g.items.length}）</span>
+          ${g.items.map((c) => `<button type="button" class="studio-char-toc-link" data-studio-act="scroll-char" data-name="${e(c.name)}">${e(c.name)}</button>`).join('')}
+        </div>
+      `).join('')}
+    </aside>
+  `;
+
+  const bodyHtml = groups.map((g) => `
+    <section class="studio-char-group">
+      <h3 class="studio-char-group-title">${e(g.label)} <span>${g.items.length}</span></h3>
+      <div class="studio-char-dossier-list">
+        ${g.items.map((c) => {
+          const thumb = c.avatarUrl
+            ? `<img src="${e(c.avatarUrl)}" alt="${e(c.name)}" loading="lazy">`
+            : `<span>${e(c.name.slice(0, 1))}</span>`;
+          const rangeText = c.firstChapter
+            ? `第 ${c.firstChapter}${c.lastChapter && c.lastChapter !== c.firstChapter ? `–${c.lastChapter}` : ''} 章`
+            : '';
+          const meta = [
+            c.appearances > 0 ? `出场 ${c.appearances} 章` : '设定角色',
+            rangeText,
+          ].filter(Boolean).join(' · ');
+          const tierLabel = c.tier === 'core' ? '<span class="studio-char-tier">核心</span>' : (c.tier === 'major' ? '<span class="studio-char-tier is-major">重要</span>' : '');
+          return `
+            <article class="studio-char-entry" data-char-anchor="${e(c.name)}">
+              <div class="studio-char-entry-head">
+                <button type="button" class="studio-char-thumb" data-studio-act="open-char" data-name="${e(c.name)}" title="查看大图与详情">${thumb}</button>
+                <div class="studio-char-entry-meta">
+                  <div class="studio-char-name-row">
+                    <h4>${e(c.name)}</h4>${tierLabel}
+                    <button type="button" class="studio-text-btn" data-studio-act="open-char" data-name="${e(c.name)}">大图详情</button>
+                  </div>
+                  <p class="studio-char-entry-sub">${e(meta)}</p>
+                </div>
+              </div>
+              <div class="studio-char-entry-body markdown">${linkify(c.markdown)}</div>
+            </article>
+          `;
+        }).join('')}
+      </div>
+    </section>
+  `).join('');
+
+  return `<div class="studio-char-dossier-layout"><div class="studio-char-dossier-main">${bodyHtml}</div>${tocHtml}</div>`;
 }
 
 function mountCharacterGallery() {
@@ -605,35 +842,47 @@ function mountCharacterGallery() {
     wrap.className = 'studio-char-wrap';
     article.before(wrap);
   }
-  const isGallery = state.charViewMode === 'gallery';
-  article.hidden = isGallery;
+  const mode = state.charViewMode === 'raw' ? 'raw' : (state.charViewMode === 'dossier' ? 'dossier' : 'gallery');
+  const isRaw = mode === 'raw';
+  article.hidden = !isRaw;
   const docToc = content.querySelector(':scope > .doc-toc');
-  if (docToc) docToc.hidden = isGallery;
+  if (docToc) docToc.hidden = !isRaw;
   const notice = document.getElementById('document-notice');
-  if (notice && isGallery) notice.hidden = true;
+  if (notice && !isRaw) notice.hidden = true;
 
   const filters = [
     ['all', `全部 ${data.total}`],
     ['avatar', `已有立绘 ${data.withAvatar}`],
     ['core', `核心 ${data.coreCount}`],
   ];
+  const summaryHtml = isRaw
+    ? `当前显示开篇立项初稿 <code>00-人物档案.md</code> · 完整 <strong>${data.total}</strong> 位角色请切换至「图鉴视图」或「文字档案」`
+    : `共 <strong>${data.total}</strong> 位角色 · 已有立绘 <strong>${data.withAvatar}</strong> 位${data.source === 'wiki' ? '（数据来自 wiki/characters/）' : ''}`;
+  const toolbarHtml = isRaw ? '' : `
+    <div class="studio-char-toolbar">
+      <div class="studio-char-filters">
+        ${filters.map(([k, lbl]) => `<button type="button" class="filter-chip" data-studio-act="char-filter" data-filter="${k}" aria-pressed="${state.charFilter === k}">${e(lbl)}</button>`).join('')}
+      </div>
+      <input id="studio-char-search" class="studio-char-search" type="search" placeholder="搜索姓名 / 身份 / 设定" value="${e(state.charQuery)}">
+    </div>
+  `;
+  const mainHtml = mode === 'gallery'
+    ? `<div id="studio-char-grid" class="studio-char-grid">${renderCharGridHtml(data)}</div>`
+    : (mode === 'dossier'
+      ? `<div id="studio-char-dossier">${renderCharDossierHtml(data)}</div>`
+      : '<p class="studio-char-raw-note">提示：此文档仅保留开篇立项时的初始设定，不会随连载自动追加全部新登场人物。</p>');
+
   wrap.innerHTML = `
     <div class="studio-char-topbar">
       <div class="segmented small" role="group" aria-label="人物视图切换">
-        <button type="button" data-studio-act="char-view" data-mode="gallery" aria-pressed="${isGallery}">图鉴画廊</button>
-        <button type="button" data-studio-act="char-view" data-mode="raw" aria-pressed="${!isGallery}">原始档案</button>
+        <button type="button" data-studio-act="char-view" data-mode="gallery" aria-pressed="${mode === 'gallery'}">图鉴视图</button>
+        <button type="button" data-studio-act="char-view" data-mode="dossier" aria-pressed="${mode === 'dossier'}">文字档案</button>
+        <button type="button" data-studio-act="char-view" data-mode="raw" aria-pressed="${mode === 'raw'}">立项初稿</button>
       </div>
-      <span class="studio-char-summary">共 <strong>${data.total}</strong> 位角色 · 已有立绘 <strong>${data.withAvatar}</strong> 位${data.source === 'wiki' ? '（数据来自 wiki/characters/）' : ''}</span>
+      <span class="studio-char-summary">${summaryHtml}</span>
     </div>
-    ${isGallery ? `
-      <div class="studio-char-toolbar">
-        <div class="studio-char-filters">
-          ${filters.map(([k, lbl]) => `<button type="button" class="filter-chip" data-studio-act="char-filter" data-filter="${k}" aria-pressed="${state.charFilter === k}">${e(lbl)}</button>`).join('')}
-        </div>
-        <input id="studio-char-search" class="studio-char-search" type="search" placeholder="搜索姓名 / 身份 / 道具" value="${e(state.charQuery)}">
-      </div>
-      <div id="studio-char-grid" class="studio-char-grid">${renderCharGridHtml(data)}</div>
-    ` : ''}
+    ${toolbarHtml}
+    ${mainHtml}
   `;
 }
 
@@ -703,6 +952,38 @@ function renderDrawerBody() {
         <div class="studio-card-body">${e(item.excerpt)}</div>
         <div class="studio-card-note">命中「${e(item.match)}」 · ${e(item.suggestion || '')}</div>
       </div>`).join('')}</div>`;
+  }
+
+  if (state.drawerTab === 'contract') {
+    const c = state.chapterContract;
+    if (!c) return '<p class="studio-empty">正在读取本章合同…</p>';
+    if (!c.exists) return '<div class="studio-card"><div class="studio-card-body">写作计划中暂未登记本章蓝图。</div></div>';
+    const listBlock = (label, items, emptyText) => `
+      <div class="studio-card">
+        <div class="studio-panel-title">${e(label)}</div>
+        ${items.length
+          ? `<ul class="studio-contract-list">${items.map((it) => `<li>${e(it)}</li>`).join('')}</ul>`
+          : `<div class="studio-card-note">${e(emptyText)}</div>`}
+      </div>`;
+    return `
+      <div class="studio-cards">
+        <div class="studio-card">
+          <div class="studio-card-top">
+            <span class="studio-panel-title" style="margin:0">时间与承接</span>
+            <span class="studio-chip ${c.locked ? 'overdue' : 'open'}">${c.locked ? '已锁定' : e(c.status)}</span>
+          </div>
+          <div class="studio-card-note"><strong>时间坐标：</strong>${e(c.sceneTime || '未填写')}</div>
+          <div class="studio-card-note" style="margin-top:6px"><strong>开头承接：</strong>${e(c.openingBridge || '（首章或未填写）')}</div>
+          ${c.characters.length ? `<div class="studio-card-note" style="margin-top:6px"><strong>计划出场：</strong>${e(c.characters.join('、'))}</div>` : ''}
+        </div>
+        ${listBlock('必现要点（mustInclude）', c.mustInclude, '未配置必现要点')}
+        ${listBlock('严禁写入（mustAvoid）', c.mustAvoid, '未配置禁写红线')}
+        <div class="studio-card">
+          <div class="studio-panel-title">章末钩子目标</div>
+          <div class="studio-card-body">${e(c.hook || '未填写')}</div>
+        </div>
+      </div>
+    `;
   }
 
   if (state.drawerTab === 'diff') {
@@ -822,7 +1103,7 @@ function renderActivePage() {
               <div class="studio-ov-actions">
                 <a class="studio-solid-btn" href="${readHref}">${ov.writtenChapters > 0 ? '继续阅读' : '开始阅读'}</a>
                 <a class="ghost-btn" href="${progHref}">查看目录</a>
-                <button type="button" class="ghost-btn" data-studio-act="ov-open-ledger">伏笔账本</button>
+                <button type="button" class="ghost-btn" data-studio-act="ov-open-ledger">资料库</button>
               </div>
             </div>
           </div>
@@ -835,6 +1116,7 @@ function renderActivePage() {
         </div>
         ${readProgressHtml}
         ${ov.premise ? `<div class="studio-panel studio-ov-card"><p class="studio-panel-title">作品简介</p><p class="studio-ov-text">${e(ov.premise)}</p></div>` : ''}
+        ${renderHealthSummaryHtml(state.healthData, true)}
         ${contractHtml}
         ${charsHtml}
       </section>
@@ -991,106 +1273,230 @@ function renderActivePage() {
     return;
   }
 
-  // 账本与设定集
-  const subTabs = [['foreshadow', '伏笔'], ['rules', '规则'], ['wiki', '设定集']];
+  // 统一「资料库」（合并原「资料」与「账本」，按内容维度分为：人物 / 剧情 / 规范 / 百科）
+  const subTabs = [['characters', '人物'], ['plot', '剧情'], ['rules', '规范'], ['wiki', '百科']];
+  const libSwitch = (field, options, current) => `
+    <div class="segmented small studio-lib-switch" role="group">
+      ${options.map(([val, label]) => `<button type="button" data-studio-act="lib-sub" data-field="${field}" data-value="${val}" aria-pressed="${current === val}">${label}</button>`).join('')}
+    </div>`;
+  const curTab = subTabs.some(([id]) => id === state.ledgerTab) ? state.ledgerTab : 'plot';
+  state.ledgerTab = curTab;
   let bodyHtml = '';
 
-  if (state.ledgerTab === 'foreshadow') {
-    const fs = state.foreshadow;
-    const s = fs?.stats || {};
-    const currentCh = Number(fs?.currentChapter || 1);
-    const tiles = `<div class="studio-tile-grid">${statTile('进行中', s.open ?? 0)}${statTile('逾期', s.overdue ?? 0, '', s.overdue ? 'fail' : 'ok')}${statTile('沉寂', s.dormant ?? 0, '', s.dormant ? 'warn' : '')}${statTile('已收', s.resolved ?? 0, '', s.resolved ? 'ok' : '')}</div>`;
-    const form = `
-      <div class="studio-panel">
-        <p class="studio-panel-title">新增伏笔</p>
-        <form class="studio-form" id="studio-foreshadow-form">
-          <input name="title" required placeholder="伏笔名称，例如：旧终端凌晨重启的真正来源">
-          <div class="studio-form-row">
-            <input name="plantedChapter" type="number" min="1" placeholder="埋设章" value="1">
-            <input name="expectedResolveChapter" type="number" min="1" placeholder="预期回收章（可选）">
+  if (curTab === 'characters') {
+    const switcher = libSwitch('libCharSub', [['gallery', '角色档案'], ['timeline', '状态时间线'], ['raw', '档案原文']], state.libCharSub);
+    if (state.libCharSub === 'timeline') {
+      const tl = state.timelineData;
+      if (!tl) {
+        bodyHtml = switcher + '<p class="studio-empty">正在读取角色状态时间线…</p>';
+      } else if (!tl.exists) {
+        bodyHtml = switcher + '<p class="studio-empty">当前作品尚未建立 05-角色状态时间线.json。</p>';
+      } else {
+        const warnHtml = (tl.warnings || []).length
+          ? `<div class="studio-panel studio-warn-box"><p class="studio-panel-title">时间线格式提醒</p>${tl.warnings.map((w) => `<div class="studio-health-issue is-warning">${e(w)}</div>`).join('')}</div>`
+          : '';
+        const charOpts = ['<option value="">全部角色</option>', ...(tl.characters || []).map((c) => `<option value="${e(c)}"${state.timelineChar === c ? ' selected' : ''}>${e(c)}</option>`)].join('');
+        const toolbar = `
+          <div class="studio-panel studio-tl-toolbar">
+            <label class="studio-tl-field">视角截止（只看 &lt; 第 N 章）<input id="studio-tl-chapter" type="number" min="1" placeholder="最新" value="${e(state.timelineChapter)}"></label>
+            <label class="studio-tl-field">筛选角色<select id="studio-tl-char" class="studio-native-select">${charOpts}</select></label>
+            <button type="button" class="studio-solid-btn" data-studio-act="tl-apply">查看快照</button>
           </div>
-          <input name="notes" placeholder="补充说明（可选）">
-          <div class="studio-form-foot end"><button type="submit" class="studio-solid-btn">添加伏笔</button></div>
-        </form>
-      </div>
-    `;
-    const alertMap = new Map((fs?.findings || []).map((f) => [f.id, f]));
-    const items = (fs?.items || []).length
-      ? `<div class="studio-cards">${fs.items.map((item) => {
-          const alert = alertMap.get(item.id);
-          const tag = item.status === 'resolved' ? 'resolved' : (alert ? alert.kind : 'open');
-          const planted = Number(item.plantedChapter || 1);
-          const expected = item.expectedResolveChapter ? Number(item.expectedResolveChapter) : null;
-          const pct = item.status === 'resolved'
-            ? 100
-            : expected && expected >= planted
-              ? Math.min(100, Math.max(8, Math.round(((currentCh - planted + 1) / Math.max(1, expected - planted + 1)) * 100)))
-              : 32;
-          return `
-            <div class="studio-card${item.status === 'resolved' ? ' is-done' : ''}">
-              <div class="studio-card-top">
-                <span class="studio-card-left">
-                  <span class="studio-chip ${e(tag)}">${e(LABELS.fs[tag] || tag)}</span>
-                  <strong class="studio-card-title" style="font-weight:400">${e(item.title)}</strong>
-                </span>
-                <span class="studio-card-meta">第 ${planted} 章 → ${expected ? `第 ${expected} 章` : '未定'}</span>
+        `;
+        const entries = Object.entries(tl.snapshots || {});
+        const cardsHtml = entries.length
+          ? `<div class="studio-tl-grid">${entries.map(([name, snap]) => `
+              <div class="studio-card">
+                <div class="studio-card-top">
+                  <strong class="studio-card-title">${e(name)}</strong>
+                  <span class="studio-chip open">截至第 ${e(snap.asOfChapter)} 章</span>
+                </div>
+                ${snap.location ? `<div class="studio-card-note"><strong>位置：</strong>${e(snap.location)}</div>` : ''}
+                ${snap.status ? `<div class="studio-card-note"><strong>状态：</strong>${e(snap.status)}</div>` : ''}
+                ${snap.inventory_or_money ? `<div class="studio-card-note"><strong>资产/道具：</strong>${e(Array.isArray(snap.inventory_or_money) ? snap.inventory_or_money.join('、') : snap.inventory_or_money)}</div>` : ''}
+                ${snap.known_facts ? `<div class="studio-card-note"><strong>已知事实：</strong>${e(Array.isArray(snap.known_facts) ? snap.known_facts.join('；') : snap.known_facts)}</div>` : ''}
+                ${snap.unknown_or_misbelief ? `<div class="studio-card-note"><strong>未知/误解：</strong>${e(Array.isArray(snap.unknown_or_misbelief) ? snap.unknown_or_misbelief.join('；') : snap.unknown_or_misbelief)}</div>` : ''}
               </div>
-              <div class="studio-span-track"><div class="studio-span-fill ${e(tag)}" style="width:${pct}%"></div></div>
-              <div class="studio-span-labels"><span>埋设：第 ${planted} 章</span><span>${item.status === 'resolved' ? '已回收' : (expected ? `目标：第 ${expected} 章` : '长期暗线')}</span></div>
-              ${item.notes ? `<div class="studio-card-note">${e(item.notes)}</div>` : ''}
-              ${alert ? `<div class="studio-card-note">${e(alert.message)}</div>` : ''}
-              <div class="studio-card-foot">
-                <span class="studio-card-meta">最近提及：第 ${item.lastMentionedChapter ?? planted} 章</span>
-                <span class="studio-actions-inline">
-                  <button type="button" class="studio-text-btn" data-studio-act="resolve-fs" data-id="${e(item.id)}">${item.status === 'resolved' ? '重开' : '标已回收'}</button>
-                  <button type="button" class="studio-text-btn danger" data-studio-act="delete-fs" data-id="${e(item.id)}">删除</button>
-                </span>
-              </div>
-            </div>`;
-        }).join('')}</div>`
-      : '<p class="studio-empty">伏笔账本为空。</p>';
-    bodyHtml = tiles + form + items;
-  } else if (state.ledgerTab === 'rules') {
-    const terms = state.hardRules?.canonicalTerms || [];
-    const aliasTotal = terms.reduce((sum, t) => sum + (t.forbiddenAliases || []).length, 0);
-    const tiles = `<div class="studio-tile-grid cols-2">${statTile('规范词条', terms.length)}${statTile('禁用别名总数', aliasTotal, '保存后即刻进入质检')}</div>`;
-    const form = `
-      <div class="studio-panel">
-        <p class="studio-panel-title">新增称谓一致性规则</p>
-        <form class="studio-form" id="studio-rules-form">
-          <div class="studio-form-row">
-            <input name="canonical" required placeholder="规范叫法（如：领带夹）">
-            <input name="forbiddenAliases" required placeholder="禁用别名，逗号分隔（如：袖扣,领扣）">
-          </div>
-          <div class="studio-form-foot end"><button type="submit" class="studio-solid-btn">保存规则</button></div>
-        </form>
-      </div>
-    `;
-    const list = terms.length
-      ? `<div class="studio-cards">${terms.map((t) => `
+            `).join('')}</div>`
+          : '<p class="studio-empty">当前筛选条件下暂无状态快照。</p>';
+        const evRows = (tl.events || []).slice(0, 40).map((ev) => `
           <div class="studio-card">
-            <div class="studio-term-row">
-              <div class="studio-term-pair">
-                ${(t.forbiddenAliases || []).map((a) => `<span class="studio-term-bad">${e(a)}</span>`).join('')}
-                <span class="studio-term-arrow">→</span>
-                <span class="studio-term-good">${e(t.canonical)}</span>
-              </div>
-              <button type="button" class="studio-text-btn danger" data-studio-act="delete-term" data-canonical="${e(t.canonical)}">删除</button>
+            <div class="studio-card-top">
+              <span class="studio-card-left"><span class="studio-chip open">第 ${e(ev.chapter)} 章</span><strong>${e(ev.character || '未命名')}</strong></span>
+              <span class="studio-card-meta">${e(ev.sceneTime || ev.location || '')}</span>
             </div>
-          </div>`).join('')}</div>`
-      : '<p class="studio-empty">尚未配置硬性称谓或禁用别名规则。</p>';
-    bodyHtml = tiles + form + list;
+            <div class="studio-card-note">${e([ev.status, ev.inventory_or_money, ev.known_facts].filter(Boolean).map((v) => (Array.isArray(v) ? v.join('、') : v)).join(' · '))}</div>
+          </div>
+        `).join('');
+        const historyHtml = (tl.events || []).length
+          ? `<details class="studio-panel studio-tl-history"><summary>历史变更流（共 ${tl.events.length} 条）</summary><div class="studio-cards" style="margin-top:10px">${evRows}</div></details>`
+          : '';
+        bodyHtml = switcher + warnHtml + toolbar + cardsHtml + historyHtml;
+      }
+    } else if (state.libCharSub === 'raw') {
+      bodyHtml = switcher + (state.peopleDoc
+        ? `<div class="studio-wiki-doc"><div class="markdown">${renderMarkdown(state.peopleDoc.text || '')}</div></div>`
+        : '<p class="studio-empty">正在读取 00-人物档案.md…</p>');
+    } else {
+      bodyHtml = switcher + (state.charData
+        ? `<div class="studio-char-grid" id="studio-char-grid">${renderCharGridHtml(state.charData)}</div>`
+        : '<p class="studio-empty">正在读取角色档案…</p>');
+    }
+  } else if (curTab === 'plot') {
+    const switcher = libSwitch('libPlotSub', [['foreshadow', '伏笔阶梯'], ['summaries', '分层摘要'], ['outline', '大纲正文']], state.libPlotSub);
+    if (state.libPlotSub === 'summaries') {
+      const sd = state.summariesData;
+      const groups = sd ? [
+        ['卷总摘要（vol-*）', sd.volumes || []],
+        ['单元弧摘要（arc-*）', sd.arcs || []],
+        ['卷前筹备包（*-prep）', sd.preps || []],
+        ['其他折叠文档', sd.others || []],
+      ].filter(([, list]) => list.length > 0) : [];
+      const foldHtml = state.activeSummaryDoc
+        ? `<div class="studio-panel"><div class="studio-card-top" style="margin-bottom:10px"><button type="button" class="ghost-btn" data-studio-act="sum-close">← 返回列表</button><span class="studio-card-meta">${e(state.activeSummaryDoc.path)}</span></div><div class="studio-wiki-doc"><div class="markdown">${renderMarkdown(state.activeSummaryDoc.text)}</div></div></div>`
+        : (groups.length
+          ? `<div class="studio-panel"><p class="studio-panel-title">分层折叠摘要（summaries/）</p><div class="studio-sum-groups">${groups.map(([label, list]) => `<div class="studio-sum-group"><span class="studio-sum-label">${e(label)}</span><div class="studio-sum-chips">${list.map((it) => `<button type="button" class="ghost-btn studio-sum-chip" data-studio-act="sum-open" data-path="${e(it.path)}">${e(it.name)}</button>`).join('')}</div></div>`).join('')}</div></div>`
+          : '<div class="studio-card"><div class="studio-card-note">summaries/ 暂无弧/卷折叠摘要（每 10 章与每卷收官时生成）。</div></div>');
+      const mainSumHtml = state.summaryDocMain
+        ? `<div class="studio-panel" style="margin-top:12px"><p class="studio-panel-title">逐章摘要（99-章节摘要.md）</p><div class="studio-wiki-doc"><div class="markdown">${renderMarkdown(state.summaryDocMain.text || '')}</div></div></div>`
+        : '';
+      bodyHtml = switcher + foldHtml + mainSumHtml;
+    } else if (state.libPlotSub === 'outline') {
+      bodyHtml = switcher + (state.outlineDoc
+        ? `<div class="studio-wiki-doc"><div class="markdown">${renderMarkdown(state.outlineDoc.text || '')}</div></div>`
+        : '<p class="studio-empty">正在读取 01-大纲.md…</p>');
+    } else {
+      const fs = state.foreshadow;
+      const s = fs?.stats || {};
+      const currentCh = Number(fs?.currentChapter || 1);
+      const tiles = `<div class="studio-tile-grid cols-5">${statTile('进行中', s.open ?? 0)}${statTile('逾期', s.overdue ?? 0, '', s.overdue ? 'fail' : 'ok')}${statTile('沉寂', s.dormant ?? 0, '', s.dormant ? 'warn' : '')}${statTile('潜伏中', s.scheduledLongRange ?? 0, '按台阶推进')}${statTile('已收', s.resolved ?? 0, '', s.resolved ? 'ok' : '')}</div>`;
+      const form = `
+        <div class="studio-panel">
+          <p class="studio-panel-title">新增伏笔</p>
+          <form class="studio-form" id="studio-foreshadow-form">
+            <input name="title" required placeholder="伏笔名称，例如：旧终端凌晨重启的真正来源">
+            <div class="studio-form-row">
+              <input name="plantedChapter" type="number" min="1" placeholder="埋设章" value="1">
+              <input name="expectedResolveChapter" type="number" min="1" placeholder="预期回收章（可选）">
+            </div>
+            <input name="notes" placeholder="补充说明（可选）">
+            <div class="studio-form-foot end"><button type="submit" class="studio-solid-btn">添加伏笔</button></div>
+          </form>
+        </div>
+      `;
+      const alertMap = new Map((fs?.findings || []).map((f) => [f.id, f]));
+      const urgencyMap = new Map();
+      for (const r of (fs?.upcomingReveals || [])) urgencyMap.set(`${r.id}:${r.targetChapter}`, r.urgency);
+      const items = (fs?.items || []).length
+        ? `<div class="studio-cards">${fs.items.map((item) => {
+            const alert = alertMap.get(item.id);
+            const steps = Array.isArray(item.revealPlan) ? item.revealPlan : [];
+            const hasFutureStep = steps.some((st) => !st?.done && Number(st?.chapter) > currentCh + 2);
+            const tag = item.status === 'resolved'
+              ? 'resolved'
+              : (alert ? alert.kind : (hasFutureStep ? 'scheduled' : 'open'));
+            const planted = Number(item.plantedChapter || 1);
+            const expected = item.expectedResolveChapter ? Number(item.expectedResolveChapter) : null;
+            const pct = item.status === 'resolved'
+              ? 100
+              : expected && expected >= planted
+                ? Math.min(100, Math.max(8, Math.round(((currentCh - planted + 1) / Math.max(1, expected - planted + 1)) * 100)))
+                : 32;
+            const revealHtml = steps.length
+              ? `<div class="studio-reveal-steps">${steps.map((st) => {
+                  const sc = Number(st.chapter);
+                  const stateKey = st.done ? 'done' : (urgencyMap.get(`${item.id}:${sc}`) || 'future');
+                  return `<div class="studio-reveal-step st-${e(stateKey)}"><span class="studio-reveal-dot"></span><span class="studio-reveal-ch">第 ${sc} 章</span><span class="studio-reveal-stage">${e(st.stage || '推进')}</span><span class="studio-reveal-hint">${e(st.hint || '')}</span>${st.done ? '<span class="studio-reveal-badge">✓</span>' : (stateKey !== 'future' ? `<span class="studio-reveal-badge">${e(LABELS.reveal[stateKey] || stateKey)}</span>` : '')}</div>`;
+                }).join('')}</div>`
+              : '';
+            return `
+              <div class="studio-card${item.status === 'resolved' ? ' is-done' : ''}">
+                <div class="studio-card-top">
+                  <span class="studio-card-left">
+                    <span class="studio-chip ${e(tag)}">${e(LABELS.fs[tag] || tag)}</span>
+                    <strong class="studio-card-title" style="font-weight:400">${e(item.title)}</strong>
+                  </span>
+                  <span class="studio-card-meta">第 ${planted} 章 → ${expected ? `第 ${expected} 章` : '未定'}</span>
+                </div>
+                <div class="studio-span-track"><div class="studio-span-fill ${e(tag)}" style="width:${pct}%"></div></div>
+                <div class="studio-span-labels"><span>埋设：第 ${planted} 章</span><span>${item.status === 'resolved' ? '已回收' : (expected ? `目标：第 ${expected} 章` : '长期暗线')}</span></div>
+                ${item.notes ? `<div class="studio-card-note">${e(item.notes)}</div>` : ''}
+                ${revealHtml}
+                ${alert ? `<div class="studio-card-note">${e(alert.message)}</div>` : ''}
+                <div class="studio-card-foot">
+                  <span class="studio-card-meta">最近提及：第 ${item.lastMentionedChapter ?? planted} 章</span>
+                  <span class="studio-actions-inline">
+                    <button type="button" class="studio-text-btn" data-studio-act="resolve-fs" data-id="${e(item.id)}">${item.status === 'resolved' ? '重开' : '标已回收'}</button>
+                    <button type="button" class="studio-text-btn danger" data-studio-act="delete-fs" data-id="${e(item.id)}">删除</button>
+                  </span>
+                </div>
+              </div>`;
+          }).join('')}</div>`
+        : '<p class="studio-empty">伏笔账本为空。</p>';
+      bodyHtml = switcher + tiles + form + items;
+    }
+  } else if (curTab === 'rules') {
+    const switcher = libSwitch('libRuleSub', [['terms', '称谓与硬事实'], ['style', '文风基准']], state.libRuleSub);
+    if (state.libRuleSub === 'style') {
+      bodyHtml = switcher + (state.styleDoc
+        ? `<div class="studio-wiki-doc"><div class="markdown">${renderMarkdown(state.styleDoc.text || '')}</div></div>`
+        : '<p class="studio-empty">正在读取 03-文风基准.md…</p>');
+    } else {
+      const terms = state.hardRules?.canonicalTerms || [];
+      const hardFacts = state.hardRules?.hardFacts && typeof state.hardRules.hardFacts === 'object'
+        ? Object.entries(state.hardRules.hardFacts)
+        : [];
+      const exited = Array.isArray(state.hardRules?.exitedCharacters) ? state.hardRules.exitedCharacters : [];
+      const aliasTotal = terms.reduce((sum, t) => sum + (t.forbiddenAliases || []).length, 0);
+      const tiles = `<div class="studio-tile-grid cols-4">${statTile('规范词条', terms.length)}${statTile('禁用别名', aliasTotal, '保存后即刻进入质检')}${statTile('硬事实', hardFacts.length)}${statTile('已退场角色', exited.length)}</div>`;
+      const form = `
+        <div class="studio-panel">
+          <p class="studio-panel-title">新增称谓一致性规则</p>
+          <form class="studio-form" id="studio-rules-form">
+            <div class="studio-form-row">
+              <input name="canonical" required placeholder="规范叫法（如：领带夹）">
+              <input name="forbiddenAliases" required placeholder="禁用别名，逗号分隔（如：袖扣,领扣）">
+            </div>
+            <div class="studio-form-foot end"><button type="submit" class="studio-solid-btn">保存规则</button></div>
+          </form>
+        </div>
+      `;
+      const list = terms.length
+        ? `<div class="studio-cards">${terms.map((t) => `
+            <div class="studio-card">
+              <div class="studio-term-row">
+                <div class="studio-term-pair">
+                  ${(t.forbiddenAliases || []).map((a) => `<span class="studio-term-bad">${e(a)}</span>`).join('')}
+                  <span class="studio-term-arrow">→</span>
+                  <span class="studio-term-good">${e(t.canonical)}</span>
+                </div>
+                <button type="button" class="studio-text-btn danger" data-studio-act="delete-term" data-canonical="${e(t.canonical)}">删除</button>
+              </div>
+            </div>`).join('')}</div>`
+        : '<p class="studio-empty">尚未配置硬性称谓或禁用别名规则。</p>';
+      const factsHtml = hardFacts.length
+        ? `<div class="studio-panel" style="margin-top:14px"><p class="studio-panel-title">硬数字与世界规则（hardFacts）</p><div class="studio-facts-table">${hardFacts.map(([k, v]) => `<div class="studio-fact-row"><span class="studio-fact-key">${e(k)}</span><span class="studio-fact-val">${e(Array.isArray(v) ? v.join(' / ') : (typeof v === 'object' ? JSON.stringify(v) : String(v)))}</span></div>`).join('')}</div></div>`
+        : '';
+      const exitedHtml = exited.length
+        ? `<div class="studio-panel" style="margin-top:14px"><p class="studio-panel-title">已退场角色（防误写复活）</p><div class="studio-cards">${exited.map((ch) => `<div class="studio-card"><div class="studio-card-top"><strong>${e(ch.name || '未命名')}</strong><span class="studio-chip overdue">第 ${e(ch.exitedAtChapter ?? '?')} 章退场</span></div>${ch.reason ? `<div class="studio-card-note">${e(ch.reason)}</div>` : ''}</div>`).join('')}</div></div>`
+        : '';
+      bodyHtml = switcher + tiles + form + list + factsHtml + exitedHtml;
+    }
   } else if (state.wikiPage) {
     bodyHtml = `
       <div class="studio-card-top" style="margin-bottom:12px">
-        <button type="button" class="ghost-btn" data-studio-act="wiki-back">← 返回设定集</button>
+        <button type="button" class="ghost-btn" data-studio-act="wiki-back">← 返回百科</button>
         <span class="studio-card-meta">${e(state.wikiPage.path)}</span>
       </div>
       <div class="studio-wiki-doc"><div class="markdown">${renderWikiMarkdown(state.wikiPage.text)}</div></div>
     `;
   } else if (!state.wikiFiles.length) {
-    bodyHtml = '<p class="studio-empty">当前作品尚未建立 wiki 设定集目录。</p>';
+    bodyHtml = renderHealthSummaryHtml(state.healthData) + '<p class="studio-empty">当前作品尚未建立 wiki 设定集目录。</p>';
   } else {
+    const hasLog = state.wikiFiles.some((f) => f.path === 'wiki/log.md');
+    const quickBar = hasLog
+      ? `<div class="studio-card-top" style="margin-bottom:10px"><span class="studio-card-meta">共 ${state.wikiFiles.length} 个设定页面</span><button type="button" class="ghost-btn" data-studio-act="wiki-open" data-path="wiki/log.md">查看变更日志（wiki/log.md）</button></div>`
+      : '';
     const groups = new Map();
     for (const f of state.wikiFiles) {
       const parts = f.path.split('/');
@@ -1098,7 +1504,7 @@ function renderActivePage() {
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(f);
     }
-    bodyHtml = [...groups.entries()].map(([key, files]) => `
+    bodyHtml = renderHealthSummaryHtml(state.healthData) + quickBar + [...groups.entries()].map(([key, files]) => `
       <div class="studio-wiki-group">
         <h3>${e(LABELS.wikiGroup[key] || key)}</h3>
         <div class="studio-wiki-grid">
@@ -1118,12 +1524,12 @@ function renderActivePage() {
     <section class="studio-page">
       <div class="studio-page-head">
         <div>
-          <h2>账本与设定集</h2>
-          <p class="studio-page-desc">结构化管理伏笔、硬性称谓规则与编译式设定集，保障长篇连载一致性。</p>
+          <h2>资料库</h2>
+          <p class="studio-page-desc">按内容维度统一收纳人物、剧情、规范与百科，告别在多个入口间来回切换。</p>
         </div>
       </div>
       <div class="studio-subtabs" role="tablist">
-        ${subTabs.map(([id, label]) => `<button type="button" class="doc-tab studio-nav-tab" data-studio-act="ledger-tab" data-tab="${id}"${state.ledgerTab === id ? ' aria-current="true"' : ''}>${label}</button>`).join('')}
+        ${subTabs.map(([id, label]) => `<button type="button" class="doc-tab studio-nav-tab" data-studio-act="ledger-tab" data-tab="${id}"${curTab === id ? ' aria-current="true"' : ''}>${label}</button>`).join('')}
       </div>
       ${bodyHtml}
     </section>
@@ -1233,6 +1639,8 @@ async function loadDrawerData() {
   try {
     if (state.drawerTab === 'prose') {
       state.proseReport = await apiJson(`/api/studio/projects/${state.projectId}/chapters/${state.chapterNumber}/prose-check`);
+    } else if (state.drawerTab === 'contract') {
+      state.chapterContract = await apiJson(`/api/studio/projects/${state.projectId}/chapter-contract?chapter=${state.chapterNumber}`);
     } else if (state.drawerTab === 'diff') {
       state.diffData = await apiJson(`/api/studio/projects/${state.projectId}/chapters/${state.chapterNumber}/diff`);
     } else {
@@ -1242,6 +1650,15 @@ async function loadDrawerData() {
     toast(err.message);
   }
   renderDrawer();
+}
+
+async function loadTimelineData() {
+  if (!state.projectId) return;
+  const qs = new URLSearchParams();
+  if (state.timelineChapter) qs.set('chapter', state.timelineChapter);
+  if (state.timelineChar) qs.set('character', state.timelineChar);
+  const query = qs.toString();
+  state.timelineData = await apiJson(`/api/studio/projects/${state.projectId}/timeline${query ? `?${query}` : ''}`);
 }
 
 async function loadPageData() {
@@ -1255,10 +1672,31 @@ async function loadPageData() {
       } else {
         state.inboxTasks = (await apiJson(`/api/studio/projects/${state.projectId}/inbox`)).tasks || [];
       }
-    } else if (state.ledgerTab === 'foreshadow') {
-      state.foreshadow = await apiJson(`/api/studio/projects/${state.projectId}/foreshadow`);
+    } else if (state.ledgerTab === 'characters') {
+      if (state.libCharSub === 'timeline') {
+        await loadTimelineData();
+      } else if (state.libCharSub === 'raw') {
+        state.peopleDoc = await apiJson(`/api/projects/${state.projectId}/documents/people`).catch(() => ({ text: '' }));
+      } else {
+        state.charData = await apiJson(`/api/studio/projects/${state.projectId}/characters`);
+        state.charProjectId = state.projectId;
+      }
+    } else if (state.ledgerTab === 'plot') {
+      if (state.libPlotSub === 'summaries') {
+        state.summariesData = await apiJson(`/api/studio/projects/${state.projectId}/summaries`);
+        state.summariesProjectId = state.projectId;
+        state.summaryDocMain = await apiJson(`/api/projects/${state.projectId}/documents/summaries`).catch(() => null);
+      } else if (state.libPlotSub === 'outline') {
+        state.outlineDoc = await apiJson(`/api/projects/${state.projectId}/documents/outline`).catch(() => ({ text: '' }));
+      } else {
+        state.foreshadow = await apiJson(`/api/studio/projects/${state.projectId}/foreshadow`);
+      }
     } else if (state.ledgerTab === 'rules') {
-      state.hardRules = await apiJson(`/api/studio/projects/${state.projectId}/hard-rules`);
+      if (state.libRuleSub === 'style') {
+        state.styleDoc = await apiJson(`/api/projects/${state.projectId}/documents/style`).catch(() => ({ text: '' }));
+      } else {
+        state.hardRules = await apiJson(`/api/studio/projects/${state.projectId}/hard-rules`);
+      }
     } else if (state.ledgerTab === 'wiki') {
       state.wikiFiles = (await apiJson(`/api/studio/projects/${state.projectId}/wiki`)).files || [];
     }
@@ -1285,6 +1723,7 @@ async function syncAll() {
   if (state.activePage) await loadPageData();
   else if (parseRoute().view === 'progress' && state.projectId) await loadPipelineData();
   else if (isPeopleDocsRoute() && state.projectId) await loadCharactersData();
+  else if (isSummariesDocsRoute() && state.projectId) await loadSummariesData();
 }
 
 function bindEvents() {
@@ -1299,6 +1738,7 @@ function bindEvents() {
       markLongParagraphs();
       mountPipelineBoard();
       mountCharacterGallery();
+      mountSummariesPanel();
     }, 60);
   };
   const headerEl = document.getElementById('book-header');
@@ -1314,10 +1754,16 @@ function bindEvents() {
     state.activePage = null;
     state.wikiPage = null;
     state.proseReport = null;
+    state.chapterContract = null;
     state.diffData = null;
+    state.activeSummaryDoc = null;
+    if (parseRoute().projectId !== state.summariesProjectId) {
+      state.summariesData = null;
+    }
     if (parseRoute().projectId !== state.pipelineProjectId) {
       state.pipelineData = null;
       state.activeStageId = null;
+      state.healthData = null;
     }
     if (parseRoute().projectId !== state.charProjectId) {
       state.charData = null;
@@ -1347,6 +1793,8 @@ function bindEvents() {
       state.charQuery = charSearch.value;
       const grid = document.getElementById('studio-char-grid');
       if (grid && state.charData) grid.innerHTML = renderCharGridHtml(state.charData);
+      const dossier = document.getElementById('studio-char-dossier');
+      if (dossier && state.charData) dossier.innerHTML = renderCharDossierHtml(state.charData);
       return;
     }
     const comboInput = event.target.closest?.('.studio-combobox input[name="genre"]');
@@ -1468,9 +1916,49 @@ function bindEvents() {
       }
       if (act === 'new-book') { await ensureMeta(); openNewBookModal(); return; }
       if (act === 'close-modal') { document.getElementById('studio-new-book-dialog')?.close(); return; }
+      if (act === 'open-knowledge') { await openKnowledgeModal(); return; }
+      if (act === 'pick-kb') { await openKnowledgeModal(actEl.dataset.file); return; }
+      if (act === 'close-kb') { document.getElementById('studio-kb-dialog')?.close(); return; }
+      if (act === 'refresh-health' && state.projectId) {
+        toast('正在执行体检…');
+        state.healthData = await apiJson(`/api/studio/projects/${state.projectId}/health`);
+        renderActivePage();
+        toast('体检完成');
+        return;
+      }
+      if (act === 'tl-apply' && state.projectId) {
+        state.timelineChapter = String(document.getElementById('studio-tl-chapter')?.value || '').trim();
+        state.timelineChar = String(document.getElementById('studio-tl-char')?.value || '').trim();
+        await loadTimelineData();
+        renderActivePage();
+        return;
+      }
+      if (act === 'lib-sub') {
+        const field = actEl.dataset.field;
+        const val = actEl.dataset.value;
+        if (field && val) {
+          state[field] = val;
+          state.activeSummaryDoc = null;
+          await loadPageData();
+        }
+        return;
+      }
+      if (act === 'sum-open' && state.projectId) {
+        state.activeSummaryDoc = await apiJson(`/api/studio/projects/${state.projectId}/summaries?path=${encodeURIComponent(actEl.dataset.path)}`);
+        if (state.activePage === 'ledger') renderActivePage();
+        else mountSummariesPanel();
+        return;
+      }
+      if (act === 'sum-close') {
+        state.activeSummaryDoc = null;
+        if (state.activePage === 'ledger') renderActivePage();
+        else mountSummariesPanel();
+        return;
+      }
       if (act === 'ov-open-ledger' && state.projectId) {
         state.activePage = 'ledger';
-        state.ledgerTab = 'foreshadow';
+        state.ledgerTab = 'plot';
+        state.libPlotSub = 'foreshadow';
         mountHeaderOverviewButton();
         mountNavTabs();
         await loadPageData();
@@ -1576,8 +2064,15 @@ function bindEvents() {
         return;
       }
       if (act === 'char-view') {
-        state.charViewMode = actEl.dataset.mode === 'raw' ? 'raw' : 'gallery';
+        const nextMode = actEl.dataset.mode;
+        state.charViewMode = nextMode === 'raw' ? 'raw' : (nextMode === 'dossier' ? 'dossier' : 'gallery');
         mountCharacterGallery();
+        return;
+      }
+      if (act === 'scroll-char') {
+        const name = actEl.dataset.name;
+        const target = [...document.querySelectorAll('[data-char-anchor]')].find((el) => el.dataset.charAnchor === name);
+        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
         return;
       }
       if (act === 'char-filter') {
@@ -1603,8 +2098,15 @@ function bindEvents() {
         const kind = actEl.dataset.kind;
         const sub = actEl.dataset.sub;
         if (kind === 'docs') {
-          state.activePage = null;
-          location.hash = `#/projects/${encodeURIComponent(state.projectId)}/docs/${encodeURIComponent(sub || 'people')}`;
+          state.activePage = 'ledger';
+          state.wikiPage = null;
+          if (sub === 'people') { state.ledgerTab = 'characters'; state.libCharSub = 'gallery'; }
+          else if (sub === 'style') { state.ledgerTab = 'rules'; state.libRuleSub = 'style'; }
+          else if (sub === 'summaries') { state.ledgerTab = 'plot'; state.libPlotSub = 'summaries'; }
+          else { state.ledgerTab = 'plot'; state.libPlotSub = 'outline'; }
+          mountHeaderOverviewButton();
+          mountNavTabs();
+          await loadPageData();
         } else if (kind === 'report') {
           state.activePage = null;
           location.hash = `#/projects/${encodeURIComponent(state.projectId)}/report`;
@@ -1614,8 +2116,11 @@ function bindEvents() {
           document.querySelector('.chapter-list')?.scrollIntoView({ block: 'start' });
         } else if (kind === 'ledger') {
           state.activePage = 'ledger';
-          state.ledgerTab = sub || 'foreshadow';
           state.wikiPage = null;
+          if (sub === 'timeline') { state.ledgerTab = 'characters'; state.libCharSub = 'timeline'; }
+          else if (sub === 'rules') { state.ledgerTab = 'rules'; state.libRuleSub = 'terms'; }
+          else if (sub === 'wiki') { state.ledgerTab = 'wiki'; }
+          else { state.ledgerTab = 'plot'; state.libPlotSub = 'foreshadow'; }
           mountHeaderOverviewButton();
           mountNavTabs();
           await loadPageData();

@@ -140,7 +140,7 @@ export async function createBookProject(workspace, options = {}) {
   const goldenFinger = String(options.goldenFinger ?? '').trim();
   const references = String(options.references ?? style.referenceNotes ?? '').trim();
   const premise = String(options.premise ?? '').trim();
-  const coreContract = String(options.coreContract ?? '').trim().slice(0, 300);
+  const coreContract = String(options.coreContract ?? '').trim();
   const singleSentenceParagraph = options.singleSentenceParagraph !== undefined
     ? Boolean(options.singleSentenceParagraph)
     : (style.paragraphRule?.singleSentenceParagraph ?? true);
@@ -195,7 +195,7 @@ export async function createBookProject(workspace, options = {}) {
     path.join(targetDir, '01-大纲.md'),
     includeSample
       ? `# 大纲与设定词典\n\n## 核心契约\n${coreContract || '主角被抢功裁员后激活能看明天热搜的旧终端；铁律是每条热搜只能提前布局一次，代价是信息变动会反噬旧账；终局揭开旧终端源头并反制幕后资本；主打干脆反杀不隔夜憋屈。'}\n\n## 故事前提\n${premise || '主角在被裁员当晚拿到能提前看见 24 小时异常新闻的旧终端，以信息差破局逆袭。'}\n\n## 章节规划\n\n### 第 1 章：雨夜异变\n- 核心事件：被抢功裁员，旧终端零点重启刷出三条异常热搜。\n- 悬念钩子：第一条热搜指向明早的旧货街。\n\n### 第 2 章：第一桶金\n- 核心事件：主角提前布局捡漏，打脸势利前任与上司。\n- 悬念钩子：赵宇背后的资本浮出水面。\n`
-      : `# 大纲与设定词典\n\n- 题材：${genre}${subGenre ? ` · ${subGenre}` : ''}\n- 目标读者：${audience} | 叙事视角：${pov} | 目标平台：${platform}\n\n## 核心契约\n${coreContract || '（≤ 300 字，永不压缩：写清主角核心动机、金手指铁律与代价、终局大问题、读者爽感承诺、绝对禁区。）'}\n\n## 故事前提\n${premise || '待补充核心创意与卖点。'}\n\n## 金手指与核心规则\n- ${goldenFinger || '待补充'}\n\n## 设定词典\n| 名词 | 首次出现章 | 读者已知 | 计划揭示章 |\n| --- | --- | --- | --- |\n\n## 章节规划\n`,
+      : `# 大纲与设定词典\n\n- 题材：${genre}${subGenre ? ` · ${subGenre}` : ''}\n- 目标读者：${audience} | 叙事视角：${pov} | 目标平台：${platform}\n\n## 核心契约\n${coreContract || '（公开北极星契约，每章 context:pack 自动带入；严禁写入后期反转剧透，只写总主旨、公开动机、已知规则与代价、舞台上限与禁区。）'}\n\n## 故事前提\n${premise || '待补充核心创意与卖点。'}\n\n## 金手指与核心规则\n- ${goldenFinger || '待补充'}\n\n## 设定词典\n| 名词 | 首次出现章 | 读者已知 | 计划揭示章 |\n| --- | --- | --- | --- |\n\n## 章节规划\n`,
     'utf8',
   );
 
@@ -215,6 +215,8 @@ export async function createBookProject(workspace, options = {}) {
       {
         chapterNumber: 1,
         title: '雨夜异变',
+        sceneTime: '第1天·雨夜',
+        openingBridge: null,
         status: 'in_progress',
         locked: false,
         wordCount: ch1Text.replace(/\s+/g, '').length,
@@ -222,10 +224,15 @@ export async function createBookProject(workspace, options = {}) {
         content_hash: sha256(ch1Text),
         filePath: '第0001章-雨夜异变.md',
         characters: ['林澈', '赵宇'],
+        mustInclude: ['被抢功裁员', '旧终端零点重启刷出异常热搜'],
+        mustAvoid: ['不剧透旧终端最终源头'],
+        hook: '第一条热搜指向明早旧货街。',
       },
       {
         chapterNumber: 2,
         title: '第一桶金',
+        sceneTime: '第2天·清晨',
+        openingBridge: '紧接第1章零点旧终端弹出三条红色热搜，清晨直奔旧货街验证。',
         status: 'in_progress',
         locked: false,
         wordCount: ch2Text.replace(/\s+/g, '').length,
@@ -233,6 +240,9 @@ export async function createBookProject(workspace, options = {}) {
         content_hash: sha256(ch2Text),
         filePath: '第0002章-第一桶金.md',
         characters: ['林澈'],
+        mustInclude: ['五百元捡漏错版币', '买家报价七十万'],
+        mustAvoid: ['不无代价跳过资金来源'],
+        hook: '七十万买家背后的势力尚不明朗。',
       },
     );
   }
@@ -261,6 +271,11 @@ export async function createBookProject(workspace, options = {}) {
             expectedResolveChapter: 30,
             status: 'open',
             notes: '全书主线核心暗线。',
+            revealPlan: [
+              { chapter: 1, stage: '暗埋', hint: '零点重启弹出三条红色异常标题', done: true },
+              { chapter: 15, stage: '半露', hint: '发现信息变动会带来反噬代价', done: false },
+              { chapter: 30, stage: '引爆', hint: '查明旧终端真正源头', done: false },
+            ],
           },
           {
             id: 'fs_02',
@@ -297,6 +312,9 @@ export async function createBookProject(workspace, options = {}) {
       ? [{ canonical: '领带夹', forbiddenAliases: ['袖扣'] }]
       : [],
     exitedCharacters: [],
+    hardFacts: includeSample
+      ? { currencyUnit: '人民币元', startingCash: '存款约 2.3 万', firstDealOffer: '70 万' }
+      : {},
   });
 
   await fs.writeFile(

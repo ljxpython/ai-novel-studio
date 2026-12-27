@@ -15,6 +15,7 @@ export function checkForeshadowLedger(ledger, currentChapter, defaultDormantLimi
     dormant: 0,
     dueNow: 0,
     revealDue: 0,
+    scheduledLongRange: 0,
   };
 
   for (const item of items) {
@@ -29,6 +30,13 @@ export function checkForeshadowLedger(ledger, currentChapter, defaultDormantLimi
     const expected = item.expectedResolveChapter !== undefined && item.expectedResolveChapter !== null
       ? Number(item.expectedResolveChapter)
       : null;
+
+    const revealPlan = Array.isArray(item.revealPlan) ? item.revealPlan : [];
+    const pendingSteps = revealPlan
+      .filter((step) => !step?.done && Number.isFinite(Number(step?.chapter)))
+      .map((step) => ({ ...step, chapter: Number(step.chapter) }));
+    const hasFutureScheduledBeat = pendingSteps.some((step) => step.chapter > currentChapter + 2);
+    const hasMissedBeat = pendingSteps.some((step) => step.chapter < currentChapter);
 
     if (expected !== null && currentChapter > expected) {
       stats.overdue += 1;
@@ -54,6 +62,9 @@ export function checkForeshadowLedger(ledger, currentChapter, defaultDormantLimi
         lastMentionedChapter: lastTouched,
         message: `伏笔「${item.title}」计划于本章（第 ${currentChapter} 章）回收或推进。`,
       });
+    } else if (hasFutureScheduledBeat && !hasMissedBeat) {
+      // 配有明确远期 revealPlan 台阶的跨卷长伏笔按计划潜伏，避免每几章刷沉寂噪音
+      stats.scheduledLongRange += 1;
     } else if (currentChapter - lastTouched >= dormantLimit) {
       stats.dormant += 1;
       findings.push({
@@ -68,11 +79,8 @@ export function checkForeshadowLedger(ledger, currentChapter, defaultDormantLimi
       });
     }
 
-    const revealPlan = Array.isArray(item.revealPlan) ? item.revealPlan : [];
-    for (const step of revealPlan) {
-      if (step?.done) continue;
-      const stepCh = Number(step?.chapter);
-      if (!Number.isFinite(stepCh)) continue;
+    for (const step of pendingSteps) {
+      const stepCh = step.chapter;
       // 提前 2 章至逾期 1 章内提示暴露台阶，避免到回收章才生硬硬塞
       if (stepCh >= currentChapter - 1 && stepCh <= currentChapter + 2) {
         const isNow = stepCh <= currentChapter;
@@ -123,7 +131,7 @@ async function main() {
     if (flags.json) {
       console.log(JSON.stringify(report, null, 2));
     } else {
-      console.log(`第 ${report.currentChapter} 章伏笔体检 | 活跃=${report.stats.open} 逾期=${report.stats.overdue} 当章到期=${report.stats.dueNow} 沉寂=${report.stats.dormant} 台阶提示=${report.upcomingReveals.length}`);
+      console.log(`第 ${report.currentChapter} 章伏笔体检 | 活跃=${report.stats.open} 逾期=${report.stats.overdue} 当章到期=${report.stats.dueNow} 沉寂=${report.stats.dormant} 潜伏=${report.stats.scheduledLongRange} 台阶提示=${report.upcomingReveals.length}`);
       for (const f of report.findings) {
         console.log(`- [${f.severity}] ${f.message}`);
       }

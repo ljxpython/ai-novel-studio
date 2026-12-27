@@ -52,10 +52,10 @@ npm run workbench:detach
 打开 Antigravity / Claude Code / Codex，直接发送：
 
 ```text
-请按 AGENTS.md 为 books/<书名>/ 完成开书规划：
-1. 补全 00-人物档案.md、01-大纲.md（含前 10 章规划）与 03-文风基准.md；
-2. 登记首批伏笔到 04-伏笔账本.json、核心统一叫法/禁用别名到 06-硬数字与规则表.json；
-3. 初始化 wiki/index.md 与主要角色页。
+请按 AGENTS.md 与 docs/knowledge/ 为 books/<书名>/ 完成开书规划：
+1. 补全 00-人物档案.md（含能力互补与盲区）、01-大纲.md（含完整 coreContract、前 10 章规划与跨卷支线回钩矩阵）与 03-文风基准.md；
+2. 登记首批伏笔（配 revealPlan 台阶）到 04-伏笔账本.json、核心统一叫法/禁用别名/硬事实到 06-硬数字与规则表.json；
+3. 初始化 wiki/index.md 与主要角色页（仅写已确立事实，不剧透）。
 ```
 
 规划完成后，刷新浏览器即可在 **`创作资料`** 和 **`账本`** 中直接查看与调整。
@@ -259,6 +259,9 @@ npm run test:wiki
 
 ## 七、更多文档
 
+- **[跨题材通用创作知识库（docs/knowledge/）](./docs/knowledge/README.md)** — 开书立项必读：
+  - [小说吸引力与追读工程方法论（ENGAGING_STORY_METHODS.md）](./docs/knowledge/ENGAGING_STORY_METHODS.md) — 6 大叙事引擎、三层节奏、Try/Fail、信息差与单章 10 项自检清单
+  - [认知反转与终局架构方法论（TWIST_AND_ENDGAME_ARCHITECTURE.md）](./docs/knowledge/TWIST_AND_ENDGAME_ARCHITECTURE.md) — L1–L4 四层反转、四枚深水炸弹、破解终局「堤坝悖论」与立项/卷末 8 项自检清单
 - **[通用长篇小说共创方法论（UNIVERSAL_NOVEL_PLAYBOOK.md）](./docs/UNIVERSAL_NOVEL_PLAYBOOK.md)** — **跨题材复用首选**：提炼自 300 章完本实战，覆盖人机协作复盘、通用 7 阶段流程、不同题材槽位映射表、首稿禁词/防漂移正则母版与卷末纠偏提示词
 - **[提示词模板与长篇实战避坑手册（PROMPTS_AND_PLAYBOOK.md）](./docs/PROMPTS_AND_PLAYBOOK.md)** — 5 张界面截图、7 套即拷即用 Prompt 模板、6 类人工盲区避坑清单与卷末审计命令包
 - [像写代码一样写长篇：迭代式小说工程方法论（ITERATIVE_NOVEL_ENGINEERING.md）](./docs/ITERATIVE_NOVEL_ENGINEERING.md)

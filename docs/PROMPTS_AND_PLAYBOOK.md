@@ -95,19 +95,25 @@
 - 先给我看章节表，我确认后再动笔。
 ```
 
-### 模板 5：单弧或整卷 `/goal` 推进模板（核心实战模板）
+### 模板 5：`/goal` 分段推进模板（核心实战模板）
 
-> 实测用这套指令稳稳跑完了第 15～50 章。注意**把卷末停机验收写进指令里**，防止 AI 失控一路狂写不踩刹车。
+> **分段铁律（严禁盲跑整百章！）**：
+> 发起 `/goal` 前先核查 `summaries/vol-XX-prep.md` 中各弧的清晰度标注：
+> - **只允许对 `[已细化]` 的章节范围启动 `/goal`**——推荐粒度为 **1 弧（8～14 章，立桩闭环并抽三态语态锚）** 或 **半卷（35～50 章，已细化全部小案诡计与配角泪点后冲刺）**；
+> - **遇 `[需弧前补细]` 的案子先停下来和作者花 5 分钟聊透落盘**，禁止让 AI 为了凑字数硬编干瘪剧情；
+> - **每约 50 章半卷闸门 / 卷末必须自动停机交人类验收**，把停机条款写死在 `/goal` 指令里。
+
+*(以下模板经实测稳稳跑完第 15～50 章；100 章大卷建议按「首弧 1–12 → 上篇 13–50 → 下篇 51–100」三段推进：)*
 
 ```text
-/goal 使用 novel-ci-runner 推进 books/<书名> 从第 <起始章> 章到第 <结束章> 章（完成第 <V> 卷）。
+/goal 使用 novel-ci-runner 按 summaries/vol-0<V>-prep.md 推进 books/<书名> 从第 <起始章> 章到第 <结束章> 章。
 要求：
-1. 严格按单章 6 步闭环推进（每章 2000-3000 净字、严格一句一段、对话独立成行、check:prose 目标 0/0/0/0、check:seam 4 问审查、定稿后再 Ingest 并通过 check:settlement）；
-2. 推进第 <关键章号列表，如 17/20/22/24/28/40/48/50> 章时按 revealPlan 自然兑现伏笔台阶，并同步刷新正文实质推进过的其他伏笔的 lastMentionedChapter；
+1. 严格按单章 6 步闭环推进（先跑 context:pack 确认读入 activeVolumePrep 与零剧透 coreContract；每章 2000-3000 净字、舒适区 2150-2450、严格一句一段、对话独立成行、check:prose 目标 0/0/0/0、check:seam 4 问审查、定稿后再 Ingest 并通过 check:settlement）；
+2. 严守本卷硬指标与状态延续（伤势、现金/道具/弹药余额、外挂本卷限次与代价）；推进关键章号 <列表> 时按 revealPlan 自然兑现伏笔台阶，并刷新实质推进过的其他伏笔的 lastMentionedChapter；
 3. wiki/log.md 严格一章一行（严禁写成「第27–28章」）；
-4. 每 ~12 章折叠生成 summaries/arc-XXX.md 并做反套路自查 3 问；
-5. 第 <结束章> 章收官后生成 summaries/vol-0<V>.md（含北极星三问核查），导出 dist/vol-0<V>.txt，并跑全量 4 道审计门禁（check:settlement --all-finalized、lint:wiki、check:foreshadow、check:seam --all --json）和全卷 check:prose 复核；
-6. 全部汇报真实实跑结果（绝不隐瞒失败或估算），然后停下交给我验收。
+4. 每弧（~10–14 章）结束折叠生成 summaries/arc-XXX.md 并做反套路与梗冷却 4 问巡检（若为全书首弧，须从定稿原文抽取 3 段三态语态锚写入 03-文风基准.md「## 校准段落」）；
+5. 若本段触及第 50 章半卷闸门或卷末：生成 summaries/vol-0<V>.md（含北极星三问核查），导出 dist/vol-0<V>.txt，跑全量审计门禁（check:settlement --all-finalized、lint:wiki、check:foreshadow、check:seam --all --json）和全卷 check:prose 复核；
+6. 全部汇报真实实跑结果（绝不隐瞒失败或估算），然后立即停机交给我验收，严禁擅自越界往下写。
 ```
 
 ### 模板 6：按前端批注或留言异步协作

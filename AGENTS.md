@@ -34,12 +34,15 @@
 
 写每章前与定稿后必须执行：
 
-1. **动笔前（Query）**：
+1. **卷前筹备铁律（含第 1 卷在内的每一卷动笔前必做）**：
+   - 严禁拿着“仅停留在聊天框里的共识”直接开写正文！每一卷必须严格走完 **「讨论透 → 作者拍板 → 持久化落盘 `summaries/vol-XX-prep.md` 并同步 `00`/`04`/`06` 账本 → 每开新弧完整重读 `vol-XX-prep.md` → 半卷/卷末逐项核销」** 闭环；
+   - `context:pack` 已独立挂载 `activeVolumePrep` 字段（保留最新 `vol-XX-prep.md` 全文，不会被 `arc-*.md` 挤出）。
+2. **动笔前（Query）**：
    - 运行 `npm run context:pack -- "books/<书名>" <N>`（会自动带上 `coreContract` 核心契约、分层卷/弧摘要、近 5 章细摘要、`< N` 角色硬事实、伏笔告警、硬规则与语态锚点）；
    - 读 `02-写作计划.json` 与 `01-大纲.md` 对应章节；
    - 读 `wiki/index.md` 并顺链接精准下钻出场角色、势力、地点、规则页（**只读 `< N` 章已确立事实，禁止剧透**）；
    - 最后读 **「上一章末尾 600–800 字原文 + `03-文风基准.md` 校准段」** 锚定语态。
-2. **写后校验**：
+3. **写后校验**：
    - 跑 `npm run check:wordcount` 验证字数；
    - 跑 `npm run check:prose` 排查 AI 禁用词、破折号/省略号、否定翻转句（「不是…而是…」）、禁用别名冲突、已退场角色误写、多句黏连段/对话混排、自报数字核对；
    - **默认排版铁律**：当本书 `book.json` 开启 `singleSentenceParagraph: true`（或作者声明严格一句一段）时，正文必须 **严格一句一段 + 对话独立成行**（引号对白不和旁白挤在同一段；动作与对白分行），写完用 `--max-para-sentences 1 --strict-dialogue-line` 校验；
@@ -60,6 +63,7 @@
 4. **定期体检（Lint）**：每 10 章弧折叠时、每卷收官时、以及作者在前端发起体检任务时，跑 `npm run lint:wiki -- "books/<书名>"` 检查断链 `[[xxx]]`、未登记/孤立页面、禁用别名冲突与已退场角色状态冲突，并结合 `check:evidence` 复核关键事实。
 5. **处理前端待办收件箱（路线 1）**：当作者说“处理待办”或粘贴前端复制的指令时，优先读取目标书的 `inbox.json`（`status: "pending"`）及 `reviews/ch*.json`（`status: "open"`）；逐项通过 `write_guard.mjs` 校验锁与 hash 后执行，完成后将对应条目标记为 `done` / `resolved` 并汇报结果。
 6. **读取与回复前端异步留言（`dialogues.json`）**：当作者说“看下前端留言”或“同步对话”时，读取 `books/<书名>/dialogues.json` 中含 `status: "unread"` 消息的 `open` 话题（详见 `docs/ASYNC_DIALOGUE_AND_REMOTE.md`）；若关联 `chapterNumber` 则结合对应正文与账本一起分析讨论；达成结论后将回复追加为 `role: "agent"` 消息，并将对应用户消息更新为 `"replied"`。
+7. **`/goal` 分段推进规则**：当作者提出“用 `/goal` 推进”时，先核对 `summaries/vol-XX-prep.md` 的 `[已细化] / [需弧前补细]` 标注——**仅对已细化章节启动（推荐 1 弧 8～14 章，或半卷 ≤50 章；严禁盲跑整百章）**，并按 `.agents/skills/novel-ci-runner/SKILL.md` 第七节与 `docs/PROMPTS_AND_PLAYBOOK.md` 模板 5 写死状态延续、限次代价、停机范围与全量门禁验收。
 
 ## 4. 常用命令
 

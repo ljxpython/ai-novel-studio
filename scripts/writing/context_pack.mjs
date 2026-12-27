@@ -174,7 +174,14 @@ function extractCoreContract(bookMeta, outlineMarkdown, maxChars = null) {
   return limit ? section.slice(0, limit).trim() : section;
 }
 
-export function parseChapterSummariesBefore(summaryMarkdown, targetChapter, limit = 5) {
+function maybeTruncate(text, maxChars = null) {
+  const trimmed = String(text ?? '').trim();
+  const limit = Number.isFinite(maxChars) && maxChars > 0 ? maxChars : null;
+  if (!limit || trimmed.length <= limit) return trimmed;
+  return `${trimmed.slice(0, limit).trim()}\n[TRUNCATED: 原长 ${trimmed.length} 字]`;
+}
+
+export function parseChapterSummariesBefore(summaryMarkdown, targetChapter, limit = 5, maxCharsPerSummary = null) {
   if (!summaryMarkdown) return [];
   const normalized = normalizeNewlines(summaryMarkdown);
   const headingRe = /^##\s+第\s*0*(\d+)\s*章([^\n]*)$/gm;
@@ -190,7 +197,7 @@ export function parseChapterSummariesBefore(summaryMarkdown, targetChapter, limi
     entries.push({
       chapter,
       heading: match[0].replace(/^##\s+/, '').trim(),
-      body: body.slice(0, 600).trim(),
+      body: maybeTruncate(body, maxCharsPerSummary),
     });
   }
   return entries.sort((a, b) => a.chapter - b.chapter).slice(-limit);
@@ -250,36 +257,56 @@ export async function buildContextPack(bookDir, targetChapter, options = {}) {
     ? await retriever(queryText, { bookDir, maxChapter: Number(targetChapter), limit: 5 })
     : [];
 
+  const summaryMaxChars = options.summaryMaxChars !== undefined ? Number(options.summaryMaxChars) : null;
+  const wikiIndexMaxChars = options.wikiIndexMaxChars !== undefined ? Number(options.wikiIndexMaxChars) : null;
+
   const summaryDoc = await readTextIfExists(path.join(bookDir, '99-章节摘要.md'));
   const recentChapterSummaries = parseChapterSummariesBefore(
     summaryDoc,
     targetChapter,
     Number(options.recentSummaries ?? 5),
+    summaryMaxChars,
   );
 
   const summaryDir = path.join(bookDir, 'summaries');
   const summaryFiles = (await listMarkdownFilesRecursive(summaryDir)).sort();
   const volumeSummaries = [];
   const arcSummaries = [];
-  const foldedSummaries = [];
+  const prepFiles = [];
+  const otherSummaryFiles = [];
   for (const file of summaryFiles) {
     const base = path.basename(file).toLowerCase();
-    if (base.startsWith('vol-')) {
+    if (base.includes('-prep')) {
+      prepFiles.push(file);
+    } else if (base.startsWith('vol-')) {
       volumeSummaries.push({
         file: path.relative(bookDir, file),
-        excerpt: (await fs.readFile(file, 'utf8')).slice(0, 1500).trim(),
+        excerpt: maybeTruncate(await fs.readFile(file, 'utf8'), summaryMaxChars),
       });
     } else if (base.startsWith('arc-')) {
       arcSummaries.push({
         file: path.relative(bookDir, file),
-        excerpt: (await fs.readFile(file, 'utf8')).slice(0, 1200).trim(),
+        excerpt: maybeTruncate(await fs.readFile(file, 'utf8'), summaryMaxChars),
       });
+    } else {
+      otherSummaryFiles.push(file);
     }
   }
-  for (const file of summaryFiles.slice(-3)) {
+  // 独立保留当前最新一份卷前筹备包（vol-XX-prep.md），避免被 arc-*.md 挤出 slice(-3)
+  let activeVolumePrep = null;
+  if (prepFiles.length > 0) {
+    const latestPrep = prepFiles[prepFiles.length - 1];
+    activeVolumePrep = {
+      file: path.relative(bookDir, latestPrep),
+      content: maybeTruncate(await fs.readFile(latestPrep, 'utf8'), summaryMaxChars),
+    };
+  }
+  // 去重：foldedSummaries 仅保留未归入 vol/arc/prep 的其他摘要文件，避免同一筹备包被塞两遍
+  const foldedSummaries = [];
+  for (const file of otherSummaryFiles.slice(-3)) {
     foldedSummaries.push({
       file: path.relative(bookDir, file),
-      excerpt: (await fs.readFile(file, 'utf8')).slice(0, 1200).trim(),
+      excerpt: maybeTruncate(await fs.readFile(file, 'utf8'), summaryMaxChars),
     });
   }
 
@@ -295,6 +322,7 @@ export async function buildContextPack(bookDir, targetChapter, options = {}) {
   return {
     targetChapter: Number(targetChapter),
     coreContract,
+    activeVolumePrep,
     seamContract: {
       previousSceneTime: prevSceneTime,
       targetSceneTime,
@@ -306,7 +334,7 @@ export async function buildContextPack(bookDir, targetChapter, options = {}) {
     foreshadowAlerts,
     upcomingRevealBeats,
     hardRules,
-    wikiIndexExcerpt: wikiIndex ? wikiIndex.slice(0, 1500).trim() : '',
+    wikiIndexExcerpt: wikiIndex ? maybeTruncate(wikiIndex, wikiIndexMaxChars) : '',
     volumeSummaries,
     arcSummaries: arcSummaries.slice(-3),
     recentChapterSummaries,

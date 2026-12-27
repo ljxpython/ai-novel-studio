@@ -337,6 +337,26 @@ test('context_pack: injects coreContract, layered vol/arc summaries, and tempora
     const longPack = await buildContextPack(dir, 7);
     assert.ok(longPack.coreContract.endsWith(longTail));
     assert.ok(longPack.coreContract.length > 300);
+
+    // activeVolumePrep 独立保留最新 vol-XX-prep.md 全文，不被大量 arc-*.md 挤出，且 arc/vol/folded 不静默截断或重复
+    const prepTail = '【卷末硬指标】本卷红笔严格限用5次。';
+    const arcTail = '【弧末锚点】未收伏笔余额与冷却清单。';
+    await fs.writeFile(path.join(dir, 'summaries', 'vol-01-prep.md'), `${'筹备详情。'.repeat(300)}${prepTail}`, 'utf8');
+    for (const a of ['arc-002.md', 'arc-003.md', 'arc-004.md', 'arc-005.md']) {
+      await fs.writeFile(path.join(dir, 'summaries', a), `${'弧摘要正文。'.repeat(300)}${arcTail}`, 'utf8');
+    }
+    const prepPack = await buildContextPack(dir, 7);
+    assert.ok(prepPack.activeVolumePrep);
+    assert.match(prepPack.activeVolumePrep.file, /vol-01-prep\.md$/);
+    assert.ok(prepPack.activeVolumePrep.content.endsWith(prepTail));
+    assert.ok(prepPack.activeVolumePrep.content.length > 1200);
+    assert.equal(prepPack.arcSummaries.length, 3);
+    assert.ok(prepPack.arcSummaries.every((a) => a.excerpt.endsWith(arcTail)));
+    assert.equal(prepPack.foldedSummaries.length, 0);
+    // 显式传上限时才截断并附 [TRUNCATED] 标记，严禁静默砍尾
+    const cappedPack = await buildContextPack(dir, 7, { summaryMaxChars: 50 });
+    assert.match(cappedPack.activeVolumePrep.content, /\[TRUNCATED:/);
+    assert.equal(Object.keys(prepPack)[Object.keys(prepPack).length - 1], 'voiceAnchors');
   });
 });
 

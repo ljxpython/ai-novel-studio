@@ -712,6 +712,7 @@ html.sidebar-collapsed .side-foot-actions{flex-direction:column}
   html.reader-immersive #book-header,
   html.reader-immersive .reader-bar,
   html.reader-immersive .inkbar.rail,
+  #content.reading .inkbar.rail,
   html.reader-immersive .scroll-line{display:none!important}
   html.reader-immersive .frame{padding-top:0}
   html.reader-immersive #content.reading{padding:38px 20px 68px}

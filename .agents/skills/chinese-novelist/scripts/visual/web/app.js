@@ -12,6 +12,8 @@ let restoreScroll=true;
 let landedViaClick=false;
 let shelfPage=1;
 let catalogEpoch=0,refreshQueued=false,switchingWorkspace=false;
+const chapterPrefetchCache=new Map();
+let reconnectTimer=null;
 const progressFilters=new Map();
 const progressPages=new Map();
 const progressOrders=new Map();
@@ -430,6 +432,52 @@ function restorePosition(key,go=true) {
   if(!go)return;
   requestAnimationFrame(()=>{if((current?.key||location.hash)===key)scrollTo(0,Number(readPreference('position:'+key,0))||0);});
 }
+function patchReaderFrame(frame){
+  const content=q('#content');
+  const tmp=document.createElement('div');
+  tmp.innerHTML=frame.top;
+  const oldRail=content.querySelector('.inkbar.rail');
+  const newRail=tmp.querySelector('.inkbar.rail');
+  if(oldRail&&newRail){
+    const oldCells=oldRail.querySelectorAll('.cell');
+    const newCells=newRail.querySelectorAll('.cell');
+    if(oldCells.length===newCells.length){
+      oldCells.forEach((cell,i)=>{
+        const next=newCells[i];
+        const isCur=next.hasAttribute('data-current');
+        if(cell.hasAttribute('data-current')!==isCur){
+          if(isCur)cell.setAttribute('data-current','');
+          else cell.removeAttribute('data-current');
+        }
+        for(const attr of ['data-state','title','aria-label','href']){
+          const val=next.getAttribute(attr);
+          if(val===null)cell.removeAttribute(attr);
+          else if(cell.getAttribute(attr)!==val)cell.setAttribute(attr,val);
+        }
+      });
+    } else {
+      oldRail.replaceWith(newRail);
+    }
+  } else if(newRail&&oldRail){
+    oldRail.replaceWith(newRail);
+  }
+  const replaceHtml=(sel)=>{
+    const o=content.querySelector(sel),n=tmp.querySelector(sel);
+    if(o&&n)o.innerHTML=n.innerHTML;
+  };
+  const oldPos=content.querySelector('.reader-pos'),newPos=tmp.querySelector('.reader-pos');
+  if(oldPos&&newPos)oldPos.textContent=newPos.textContent;
+  replaceHtml('.m-reader-peek-top');
+  replaceHtml('.m-reader-peek-bot');
+  replaceHtml('.m-slider-row');
+  replaceHtml('.m-toc-tabs');
+  const oldEta=content.querySelector('#m-ch-eta'),newEta=tmp.querySelector('#m-ch-eta');
+  if(oldEta&&newEta)oldEta.textContent=newEta.textContent;
+  const botTmp=document.createElement('div');
+  botTmp.innerHTML=frame.bottom;
+  const oldPaging=content.querySelector('.chapter-paging'),newPaging=botTmp.querySelector('.chapter-paging');
+  if(oldPaging&&newPaging)oldPaging.replaceWith(newPaging);
+}
 async function display({reload=false}={}) {
   const ticket=++requestNumber;
   const viaClick=landedViaClick;landedViaClick=false;
@@ -437,8 +485,11 @@ async function display({reload=false}={}) {
   const signal=controller.signal,r=route();
   const project=r?snapshot.projects.find(p=>p.id===r.id):null;
   const oldKey=current?.key;
+  const sameBookRead=Boolean(project&&r?.view==='read'&&current?.projectId===r.id&&current?.chapterId);
   setReload(false);closeDrawer();closeReadingSettings();
-  shell(project,r);q('#content').classList.remove('reading');syncImmersiveChrome(false);
+  shell(project,r);
+  const willRead=Boolean(project&&r?.view==='read');
+  if(!willRead){q('#content').classList.remove('reading');syncImmersiveChrome(false);}
   if(!r){current=null;q('#content').innerHTML=shelf(snapshot.projects,snapshot.warnings,shelfPage,lastReading(),lastChanges.projects);lastChanges={projects:new Set(),docs:new Map()};if(viaClick)scrollTo(0,0);else if(restoreScroll)restorePosition(location.hash);return;}
   if(!project){current=null;q('#content').innerHTML=empty('作品不存在或已被移除','请返回书架，查看当前工作区内的作品。');return;}
   if(r.view==='progress'){current={key:location.hash,projectId:r.id,view:'progress'};const changed=lastChanges.docs.get(r.id)||null;lastChanges={projects:new Set(),docs:new Map()};if(viaClick)locateProgressPage(project);q('#content').innerHTML=progressPage(project,changed);if(viaClick)scrollTo(0,0);return;}
@@ -464,9 +515,9 @@ async function display({reload=false}={}) {
   if(r.view==='read') {
     const preferred=r.doc||readPreference('chapter:'+r.id,null);
     chapter=project.chapters.find(c=>c.id===preferred&&c.exists);
-    if(r.doc&&!chapter){current={key:location.hash,projectId:r.id};q('#content').innerHTML=empty('章节不存在或已移除','当前链接对应的章节已不在作品目录中。请从目录重新选择章节。',`<a class="solid-btn" href="${href(r.id,'progress')}">查看本书章节列表</a>`);return;}
+    if(r.doc&&!chapter){current={key:location.hash,projectId:r.id};q('#content').classList.remove('reading');syncImmersiveChrome(false);q('#content').innerHTML=empty('章节不存在或已移除','当前链接对应的章节已不在作品目录中。请从目录重新选择章节。',`<a class="solid-btn" href="${href(r.id,'progress')}">查看本书章节列表</a>`);return;}
     if(!chapter)chapter=project.chapters.find(c=>c.exists);
-    if(!chapter){current={key:location.hash,projectId:r.id};q('#content').innerHTML=empty('小说正文尚未生成','章节文件生成后将出现在目录中。你可以先查看大纲、人物与文风资料。');return;}
+    if(!chapter){current={key:location.hash,projectId:r.id};q('#content').classList.remove('reading');syncImmersiveChrome(false);q('#content').innerHTML=empty('小说正文尚未生成','章节文件生成后将出现在目录中。你可以先查看大纲、人物与文风资料。');return;}
     if(!r.doc)history.replaceState(null,'',href(r.id,'read',chapter.id));
     writePreference('chapter:'+r.id,chapter.id);
     writePreference('lastRead',{projectId:r.id,chapterId:chapter.id});
@@ -481,8 +532,9 @@ async function display({reload=false}={}) {
     return;
   }
   const key=location.hash;
+  const cacheKey=r.view==='read'&&info?.version?`${r.id}:${docId}:${info.version}`:'';
   try {
-    const data=await api(`/api/projects/${r.id}/documents/${docId}`,{signal});
+    const data=cacheKey&&chapterPrefetchCache.has(cacheKey)?chapterPrefetchCache.get(cacheKey):await api(`/api/projects/${r.id}/documents/${docId}`,{signal});
     if(ticket!==requestNumber)return;
     current={key,projectId:r.id,docId,version:data.version,chapterId:chapter?.id};
     let markdown=data.text,notice='';
@@ -500,12 +552,18 @@ async function display({reload=false}={}) {
     const rendered=renderMarkdown(markdown,{projectId:r.id,assets:data.assets,routeForDocument});
     const inRead=r.view==='read';
     const frame=controls(project,chapter,inRead);
+    if(inRead&&viaClick&&getPageMode()==='scroll'&&pendingScrollRatio===null)scrollTo(0,0);
+    const reuseRead=inRead&&sameBookRead&&q('#content.reading .markdown')&&q('#content.reading .inkbar.rail');
     q('#content').classList.toggle('reading',inRead);
-    const head=(inRead?frame.top:'')+(docId==='summary-view'?summaryCoverage(project):'');
-    q('#content').innerHTML=head+'<p id="document-notice" class="muted document-top"></p><article class="markdown"></article>'+(inRead?frame.bottom:'');
+    if(reuseRead){
+      patchReaderFrame(frame);
+    } else {
+      const head=(inRead?frame.top:'')+(docId==='summary-view'?summaryCoverage(project):'');
+      q('#content').innerHTML=head+'<p id="document-notice" class="muted document-top"></p><article class="markdown"></article>'+(inRead?frame.bottom:'');
+    }
     const noticeEl=q('#document-notice');
     noticeEl.textContent=[notice,...data.warnings].filter(Boolean).join(' ');
-    if(!noticeEl.textContent)noticeEl.hidden=true;
+    noticeEl.hidden=!noticeEl.textContent;
     q('.markdown').innerHTML=rendered;
     const headings=enhanceDocument(q('.markdown'));
     current.headings=headings;
@@ -519,6 +577,17 @@ async function display({reload=false}={}) {
       if(chapter)recordReadChapter(r.id,chapter.id);
       loadBookmarks(r.id);
       updateChapterEta();
+      // 静默预取下一章，翻章秒开
+      const avail=project.chapters.filter(c=>c.exists);
+      const curIdx=avail.findIndex(c=>c.id===chapter?.id);
+      const nextCh=curIdx>=0&&curIdx<avail.length-1?avail[curIdx+1]:null;
+      if(nextCh&&nextCh.version){
+        const nk=`${r.id}:${nextCh.id}:${nextCh.version}`;
+        if(!chapterPrefetchCache.has(nk)){
+          if(chapterPrefetchCache.size>6)chapterPrefetchCache.delete(chapterPrefetchCache.keys().next().value);
+          api(`/api/projects/${r.id}/documents/${nextCh.id}`).then(d=>chapterPrefetchCache.set(nk,d)).catch(()=>{});
+        }
+      }
       const jumpRatio=pendingScrollRatio;
       pendingScrollRatio=null;
       const mode=getPageMode();
@@ -536,6 +605,7 @@ async function display({reload=false}={}) {
     else restorePosition(key,restoreScroll);
   } catch(error) {
     if(error.name==='AbortError'||ticket!==requestNumber)return;
+    q('#content').classList.remove('reading');syncImmersiveChrome(false);
     q('#content').innerHTML=empty('资料暂不可读',error.message)+'<button id="retry-document" class="ghost-btn">重新读取</button>';
   }
 }
@@ -575,10 +645,15 @@ function refresh() {
   refreshPromise=pending;return pending;
 }
 function connect() {
+  clearTimeout(reconnectTimer);reconnectTimer=null;
   events?.close();events=new EventSource('/api/events');
   const setStatus=state=>{const el=q('#connection');el.classList.toggle('on',state==='on');el.classList.toggle('off',state==='off');};
-  events.onopen=()=>{setStatus('on');q('#connection .conn-text').textContent='已连接';q('#connection-help').hidden=true;};
-  events.onerror=()=>{setStatus('off');q('#connection .conn-text').textContent='重连中';q('#connection-help').hidden=false;};
+  events.onopen=()=>{clearTimeout(reconnectTimer);reconnectTimer=null;setStatus('on');q('#connection .conn-text').textContent='已连接';q('#connection-help').hidden=true;};
+  events.onerror=()=>{
+    // 手机切后台会挂起 SSE，切回时几百毫秒内自动重连；超过 3.5s 仍未恢复才提示
+    if(reconnectTimer)return;
+    reconnectTimer=setTimeout(()=>{reconnectTimer=null;setStatus('off');q('#connection .conn-text').textContent='重连中';q('#connection-help').hidden=false;},3500);
+  };
   events.addEventListener('catalog',event=>{
     try{
       const value=JSON.parse(event.data);

@@ -15,8 +15,10 @@
   - 封装经实战验证的单章 6 步 TDD/CI 闭环、`revealPlan` 伏笔暴露阶梯、三态语态锚点、10 章弧折叠反套路巡检与 50 章卷末人类验收流程。
 - **跨题材通用创作知识库**：`docs/knowledge/`
   - `ENGAGING_STORY_METHODS.md`（6 大吸引力引擎、三层节奏、Try/Fail、信息差、单章 10 项自检）；
-  - `TWIST_AND_ENDGAME_ARCHITECTURE.md`（L1–L4 四层反转、四枚深水炸弹、一城即世界、终局「堤坝悖论」、反转公平性 4 铁律）。
-  - **强制读取时机**：凡立项开新书、重构大纲或执行卷末验收时，AI 必读 `docs/knowledge/` 两篇方法论并按其清单核对。
+  - `SMART_SATISFACTION_AND_ANTAGONIST_DESIGN.md`（非无脑爽文铁律、三层反派不对等底牌、主动钓鱼反咬、反噬零双标 6 项自检）；
+  - `TWIST_AND_ENDGAME_ARCHITECTURE.md`（L1–L4 四层反转、四枚深水炸弹、一城即世界、终局「堤坝悖论」、反转公平性 4 铁律）；
+  - `CHARACTER_WARMTH_AND_PACING.md`（时代三层锚点、小人物 4 抓手与二次回访、悲情 4 铁律与三档发刀、“黑而不丧” 5 个解压神技）。
+  - **强制读取时机**：详见 `docs/knowledge/README.md`「什么时候读哪篇？」触发矩阵；**单章写作不重读大部头**，靠 `context:pack` + `vol-XX-prep.md` + `03-文风基准.md` 挂载硬约束。
 - **方案与路线图**：`docs/PLAN.md`（当前已完成 **Step 1 底座落地**；Step 2~4 见计划文档）。
 - **长篇工程化方法论**：`docs/ITERATIVE_NOVEL_ENGINEERING.md`（像写代码一样 TDD/CI 推进长篇小说）；
 - **作品集合目录**：`books/<书名>/`（纯文本 Markdown / JSON，Git 友好）。
@@ -37,10 +39,10 @@
 1. **卷前筹备铁律（含第 1 卷在内的每一卷动笔前必做）**：
    - 严禁拿着“仅停留在聊天框里的共识”直接开写正文！每一卷必须严格走完 **「讨论透 → 作者拍板 → 持久化落盘 `summaries/vol-XX-prep.md` 并同步 `00`/`04`/`06` 账本 → 每开新弧完整重读 `vol-XX-prep.md` → 半卷/卷末逐项核销」** 闭环；
    - `context:pack` 已独立挂载 `activeVolumePrep` 字段（保留最新 `vol-XX-prep.md` 全文，不会被 `arc-*.md` 挤出）。
-2. **动笔前（Query）**：
-   - 运行 `npm run context:pack -- "books/<书名>" <N>`（会自动带上 `coreContract` 核心契约、分层卷/弧摘要、近 5 章细摘要、`< N` 角色硬事实、伏笔告警、硬规则与语态锚点）；
+2. **动笔前（Query — 明确 LLM Wiki 调用铁律）**：
+   - 运行 `npm run context:pack -- "books/<书名>" <N>`（会自动带上 `coreContract` 核心契约、`activeVolumePrep` 筹备包、分层卷/弧摘要、近 5 章细摘要、`< N` 角色硬事实、伏笔告警、硬规则与语态锚点）；
    - 读 `02-写作计划.json` 与 `01-大纲.md` 对应章节；
-   - 读 `wiki/index.md` 并顺链接精准下钻出场角色、势力、地点、规则页（**只读 `< N` 章已确立事实，禁止剧透**）；
+   - **Wiki 强制 Query 触发点**（禁只扫 `index.md` 而不点开）：① 每开新弧扫一遍 `wiki/index.md` 及本弧出场页；② **角色/旧物件首次入正文，或跨弧 / 间隔 ≥ 10 章返场**，必读完对应 `wiki/` 页并交叉核对 `00-人物档案.md`（年龄、性别、兵器、伤疤左右、阶位与禁写项）；③ **新建 `wiki/` 实体页前**必先核对 `00-人物档案.md` 与 `06-硬数字与规则表.json`，严防跨文件漂移；
    - 最后读 **「上一章末尾 600–800 字原文 + `03-文风基准.md` 校准段」** 锚定语态。
 3. **写后校验**：
    - 跑 `npm run check:wordcount` 验证字数；

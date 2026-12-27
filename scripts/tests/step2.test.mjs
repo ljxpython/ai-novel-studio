@@ -291,6 +291,16 @@ test('context_pack: enforces temporal fence (maxChapter < N) and puts voice anch
     assert.match(pack.voiceAnchors.styleCalibration, /短句快节奏/);
     const keys = Object.keys(pack);
     assert.equal(keys[keys.length - 1], 'voiceAnchors');
+
+    // 自动挂载本章 characters[] 对应的 wiki/characters/<角色>.md（遵守时序围栏）
+    await fs.mkdir(path.join(dir, 'wiki', 'characters'), { recursive: true });
+    await fs.writeFile(path.join(dir, 'wiki', 'characters', '林澈.md'), '---\nchapter: 1\n---\n# 林澈\n- 年龄：24 岁。', 'utf8');
+    await fs.writeFile(path.join(dir, 'wiki', 'characters', '未来反派.md'), '---\nchapter: 10\n---\n# 未来反派\n- 剧透。', 'utf8');
+    const charPack = await buildContextPack(dir, 3, { characters: ['林澈', '未来反派', '未建页配角'] });
+    assert.equal(charPack.characterWikiPages.length, 1);
+    assert.equal(charPack.characterWikiPages[0].character, '林澈');
+    assert.match(charPack.characterWikiPages[0].content, /24 岁/);
+    assert.equal(Object.keys(charPack).at(-1), 'voiceAnchors');
   });
 });
 

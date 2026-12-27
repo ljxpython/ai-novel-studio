@@ -8,6 +8,38 @@ async function readTextIfExists(filePath) {
   return (await fileExists(filePath)) ? fs.readFile(filePath, 'utf8') : null;
 }
 
+async function loadCharacterWikiPages(bookDir, characters, maxChapter) {
+  if (!Array.isArray(characters) || characters.length === 0) return [];
+  const charDir = path.join(bookDir, 'wiki', 'characters');
+  if (!(await fileExists(charDir))) return [];
+  const entries = await fs.readdir(charDir, { withFileTypes: true });
+  const fileByName = new Map();
+  for (const entry of entries) {
+    if (!entry.isFile() || !/\.md$/i.test(entry.name)) continue;
+    fileByName.set(entry.name.replace(/\.md$/i, ''), path.join(charDir, entry.name));
+  }
+  const pages = [];
+  const seen = new Set();
+  for (const rawName of characters) {
+    const name = String(rawName ?? '').trim();
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    const full = fileByName.get(name);
+    if (!full) continue;
+    const raw = await fs.readFile(full, 'utf8');
+    const sourceChapter = parseSourceChapterFromFrontmatter(raw);
+    if (maxChapter !== null && sourceChapter !== null && sourceChapter >= maxChapter) {
+      continue;
+    }
+    pages.push({
+      character: name,
+      file: path.relative(bookDir, full).replace(/\\/g, '/'),
+      content: stripFrontmatter(raw).trim(),
+    });
+  }
+  return pages;
+}
+
 async function listMarkdownFilesRecursive(dir) {
   if (!(await fileExists(dir))) return [];
   const entries = await fs.readdir(dir, { withFileTypes: true });
@@ -238,6 +270,7 @@ export async function buildContextPack(bookDir, targetChapter, options = {}) {
   const hardRules = (await fileExists(hardRulesPath)) ? await readJson(hardRulesPath) : null;
 
   const wikiIndex = await readTextIfExists(path.join(bookDir, 'wiki', 'index.md'));
+  const characterWikiPages = await loadCharacterWikiPages(bookDir, characters, Number(targetChapter));
   const styleDoc = (await readTextIfExists(path.join(bookDir, '03-文风与红线.md')))
     ?? (await readTextIfExists(path.join(bookDir, '03-文风基准.md')));
 
@@ -335,6 +368,7 @@ export async function buildContextPack(bookDir, targetChapter, options = {}) {
     upcomingRevealBeats,
     hardRules,
     wikiIndexExcerpt: wikiIndex ? maybeTruncate(wikiIndex, wikiIndexMaxChars) : '',
+    characterWikiPages,
     volumeSummaries,
     arcSummaries: arcSummaries.slice(-3),
     recentChapterSummaries,

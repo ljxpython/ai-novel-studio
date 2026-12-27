@@ -15,6 +15,7 @@ import { sliceCharacterTimelineBefore, validateCharacterTimeline } from '../../.
 import { lintBookWiki } from '../../../../../scripts/writing/lint_wiki.mjs';
 import { checkAllFinalizedSettlements } from '../../../../../scripts/writing/check_settlement.mjs';
 import { buildAllWrittenSeamCards } from '../../../../../scripts/writing/check_seam.mjs';
+import { sliceEventsAt, sliceRelationsAt } from '../../../../../scripts/writing/check_graph_ledgers.mjs';
 import { formatForFanqie } from '../../../../../scripts/export/export_fanqie.mjs';
 import {
   buildLineDiff,
@@ -546,6 +547,436 @@ async function readChapterText(projectDir, chapterNumber) {
     }
   }
   return null;
+}
+
+async function readStoryGraph(projectId, resolved, options = {}) {
+  const { projectDir } = resolved;
+  const planPath = path.join(projectDir, '02-写作计划.json');
+  const plan = (await fileExists(planPath)) ? await readJson(planPath) : { chapters: [] };
+  const chapters = Array.isArray(plan.chapters) ? plan.chapters : [];
+
+  let latestChapter = 1;
+  for (const ch of chapters) {
+    const n = Number(ch?.number ?? ch?.chapterNumber) || 0;
+    const isWritten = ch?.status === 'finalized' || ch?.status === 'completed' || Boolean(ch?.content_hash);
+    if (isWritten && n > latestChapter) latestChapter = n;
+  }
+
+  const relPath = path.join(projectDir, '07-人物关系账本.json');
+  const evtPath = path.join(projectDir, '08-事件与案件账本.json');
+  const fsPath = path.join(projectDir, '04-伏笔账本.json');
+  const tlPath = path.join(projectDir, '05-角色状态时间线.json');
+
+  const hasRelationsLedger = await fileExists(relPath);
+  const hasEventsLedger = await fileExists(evtPath);
+  const hasForeshadow = await fileExists(fsPath);
+  const hasWiki = await fileExists(path.join(projectDir, 'wiki'));
+
+  const relLedger = hasRelationsLedger ? await readJson(relPath).catch(() => null) : null;
+  const evtLedger = hasEventsLedger ? await readJson(evtPath).catch(() => null) : null;
+  const fsLedger = hasForeshadow ? await readJson(fsPath).catch(() => null) : null;
+  const timeline = (await fileExists(tlPath)) ? await readJson(tlPath).catch(() => null) : null;
+
+  // 扩展 latestChapter 以兼容仅有事件或时间线的书
+  if (Array.isArray(timeline?.events)) {
+    for (const ev of timeline.events) {
+      const ch = Number(ev?.chapter) || 0;
+      if (ch > latestChapter) latestChapter = ch;
+    }
+  }
+  if (Array.isArray(evtLedger?.events)) {
+    for (const ev of evtLedger.events) {
+      const end = Number(ev?.endChapter ?? ev?.startChapter) || 0;
+      if (ev?.status !== 'planned' && end > latestChapter) latestChapter = end;
+    }
+  }
+
+  const maxChapter = options.maxChapter !== null && Number.isFinite(Number(options.maxChapter))
+    ? Math.max(1, Number(options.maxChapter))
+    : latestChapter;
+  const includeSecrets = Boolean(options.includeSecrets);
+  const layerSet = options.layers instanceof Set && options.layers.size > 0
+    ? options.layers
+    : new Set(['character', 'faction', 'event', 'foreshadow', 'item', 'location']);
+
+  const fallbackMode = !hasRelationsLedger && !hasEventsLedger;
+  const includeCooccur = options.includeCooccur !== undefined ? Boolean(options.includeCooccur) : fallbackMode;
+  const includeWikiLinks = options.includeWikiLinks !== undefined ? Boolean(options.includeWikiLinks) : true;
+
+  const nodesMap = new Map();
+  const edgesMap = new Map();
+  const entityNameToId = new Map();
+
+  const addNode = (node) => {
+    if (!node || !node.id || nodesMap.has(node.id)) return;
+    nodesMap.set(node.id, node);
+    if (node.label) entityNameToId.set(node.label, node.id);
+  };
+  const addEdge = (edge) => {
+    if (!edge || !edge.id || !edge.source || !edge.target || edge.source === edge.target) return;
+    if (!nodesMap.has(edge.source) || !nodesMap.has(edge.target)) return;
+    if (edgesMap.has(edge.id)) return;
+    edgesMap.set(edge.id, edge);
+  };
+
+  // 1. 人物节点（复用画廊与头像，附带 <= maxChapter 硬事实切片）
+  const gallery = await readCharactersGallery(projectId, resolved);
+  const tlSnapshots = timeline ? sliceCharacterTimelineBefore(timeline, maxChapter + 1, []) : {};
+  const visibleCharNames = new Set();
+  if (layerSet.has('character')) {
+    for (const c of gallery.characters || []) {
+      const firstCh = c.firstChapter !== null ? Number(c.firstChapter) : 0;
+      if (!includeSecrets && firstCh > 0 && firstCh > maxChapter) continue;
+      visibleCharNames.add(c.name);
+      const snap = tlSnapshots[c.name] || null;
+      addNode({
+        id: `char:${c.name}`,
+        label: c.name,
+        type: 'character',
+        avatarUrl: c.avatarUrl || null,
+        status: snap?.status || c.status || 'active',
+        tier: c.tier || 'support',
+        appearances: c.appearances || 0,
+        firstChapter: c.firstChapter,
+        lastChapter: c.lastChapter,
+        meta: {
+          role: c.role || '',
+          personality: c.personality || '',
+          signature: c.signature || '',
+          source: c.source || '',
+          hardFacts: snap,
+        },
+      });
+    }
+  }
+
+  // 2. Wiki 势力 / 遗物 / 地点节点
+  const wikiEntityDirs = [
+    ['factions', 'faction'],
+    ['items', 'item'],
+    ['locations', 'location'],
+  ];
+  for (const [sub, type] of wikiEntityDirs) {
+    if (!layerSet.has(type)) continue;
+    const dir = path.join(projectDir, 'wiki', sub);
+    if (!(await fileExists(dir))) continue;
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isFile() || !/\.md$/i.test(entry.name) || entry.name.startsWith('.')) continue;
+      const name = entry.name.replace(/\.md$/i, '');
+      const full = assertInside(dir, path.join(dir, entry.name));
+      const raw = await fs.readFile(full, 'utf8');
+      const fm = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+      const chMatch = fm?.[1]?.match(/(?:chapter|introduced_at)\s*:\s*(\d+)/i);
+      const firstCh = chMatch ? Number(chMatch[1]) : null;
+      if (!includeSecrets && firstCh !== null && firstCh > maxChapter) continue;
+      const body = (fm ? raw.slice(fm[0].length) : raw).trim();
+      const summaryLine = body.split('\n').find((l) => l.startsWith('- ') || (l.trim() && !l.startsWith('#'))) || '';
+      addNode({
+        id: `${type}:${name}`,
+        label: name,
+        type,
+        status: 'active',
+        firstChapter: firstCh,
+        meta: {
+          source: `wiki/${sub}/${entry.name}`,
+          summary: summaryLine.replace(/^-\s*/, '').slice(0, 140),
+        },
+      });
+    }
+  }
+
+  // 3. 08-事件与案件账本节点（含复合分组父子与因果边）
+  const slicedEvents = evtLedger
+    ? sliceEventsAt(evtLedger, maxChapter, { exclusive: false, includeSecrets })
+    : [];
+  if (layerSet.has('event')) {
+    for (const ev of slicedEvents) {
+      // 确保事件引用的势力和地点即使未单独建 Wiki 页也能在对应关系里展示
+      if (layerSet.has('faction') && Array.isArray(ev.factions)) {
+        for (const fName of ev.factions) {
+          if (fName) addNode({ id: `faction:${fName}`, label: fName, type: 'faction', status: 'active', meta: { virtual: true } });
+        }
+      }
+      addNode({
+        id: `evt:${ev.id}`,
+        label: ev.title,
+        type: 'event',
+        kind: ev.kind || 'incident',
+        parent: ev.parentEventId ? `evt:${ev.parentEventId}` : undefined,
+        status: ev.status || 'active',
+        visibility: ev.visibility || 'public',
+        startChapter: ev.startChapter,
+        endChapter: ev.endChapter,
+        meta: {
+          eventId: ev.id,
+          volume: ev.volume ?? null,
+          summary: ev.summary || '',
+          participants: Array.isArray(ev.participants) ? ev.participants : [],
+          factions: Array.isArray(ev.factions) ? ev.factions : [],
+          locations: Array.isArray(ev.locations) ? ev.locations : [],
+          items: Array.isArray(ev.items) ? ev.items : [],
+          foreshadowIds: Array.isArray(ev.foreshadowIds) ? ev.foreshadowIds : [],
+        },
+      });
+    }
+  }
+
+  // 4. 04-伏笔账本节点（过滤未来未暴露 revealPlan 台阶 + 默认防剧透脱敏标题）
+  const SPOILER_RE = /(?:L[1-4]\s*|深水炸弹|终局|真凶|翻面|预扣收据|最终连带抵押物|A\+B\s*双核|窃位守账者)/i;
+  const fsItems = Array.isArray(fsLedger?.items) ? fsLedger.items : [];
+  if (layerSet.has('foreshadow')) {
+    for (const item of fsItems) {
+      const planted = Number(item?.plantedChapter);
+      if (!includeSecrets && Number.isFinite(planted) && planted > maxChapter) continue;
+      const rawReveal = Array.isArray(item.revealPlan) ? item.revealPlan : [];
+      const revealPlan = rawReveal
+        .filter((r) => includeSecrets || Number(r?.chapter) <= maxChapter)
+        .map((r) => ({ ...r, done: Boolean(r.done && Number(r.chapter) <= maxChapter) }));
+      const resolvedAt = Number(item.actualResolveChapter ?? item.resolvedChapter);
+      const effectiveStatus = (item.status === 'resolved' && Number.isFinite(resolvedAt) && resolvedAt > maxChapter)
+        ? 'open'
+        : (item.status || 'open');
+      const rawTitle = String(item.title || item.id);
+      const hasFutureReveal = rawReveal.some((r) => Number(r?.chapter) > maxChapter && !r.done);
+      const needsMask = !includeSecrets && effectiveStatus !== 'resolved' && (hasFutureReveal || SPOILER_RE.test(rawTitle)) && SPOILER_RE.test(rawTitle);
+      const safeLabel = needsMask
+        ? `伏笔 ${item.id}（第${Number.isFinite(planted) ? planted : '?'}章·未揭晓）`
+        : rawTitle;
+      addNode({
+        id: `fs:${item.id}`,
+        label: safeLabel,
+        type: 'foreshadow',
+        status: effectiveStatus,
+        plantedChapter: Number.isFinite(planted) ? planted : null,
+        expectedResolveChapter: Number.isFinite(Number(item.expectedResolveChapter)) ? Number(item.expectedResolveChapter) : null,
+        meta: {
+          foreshadowId: item.id,
+          spoilerMasked: needsMask,
+          notes: needsMask ? '' : (item.notes || ''),
+          revealPlan,
+          lastMentionedChapter: item.lastMentionedChapter ?? null,
+        },
+      });
+    }
+  }
+
+  // 5. 07-人物关系账本边（时序切片 + 演变历史）
+  const slicedRelations = relLedger
+    ? sliceRelationsAt(relLedger, maxChapter, { exclusive: false, includeSecrets })
+    : [];
+  const resolveEntityId = (name, typeHint = 'character') => {
+    const typed = `${typeHint}:${name}`;
+    if (nodesMap.has(typed)) return typed;
+    if (entityNameToId.has(name)) return entityNameToId.get(name);
+    return null;
+  };
+  const explicitPairs = new Set();
+  for (const rel of slicedRelations) {
+    let sourceId = resolveEntityId(rel.from, rel.fromType);
+    let targetId = resolveEntityId(rel.to, rel.toType);
+    // 允许势力/人物关系中未单独建 wiki 的虚拟势力节点自动补齐
+    if (!targetId && rel.toType === 'faction' && layerSet.has('faction')) {
+      targetId = `faction:${rel.to}`;
+      addNode({ id: targetId, label: rel.to, type: 'faction', status: 'active', meta: { virtual: true } });
+    }
+    if (!sourceId && rel.fromType === 'faction' && layerSet.has('faction')) {
+      sourceId = `faction:${rel.from}`;
+      addNode({ id: sourceId, label: rel.from, type: 'faction', status: 'active', meta: { virtual: true } });
+    }
+    if (!sourceId || !targetId) continue;
+
+    // 记一对已显式标注的实体，避免共现边重复刷屏
+    const pairKey = [sourceId, targetId].sort().join('||');
+    explicitPairs.add(pairKey);
+
+    addEdge({
+      id: `rel:${rel.id}`,
+      source: sourceId,
+      target: targetId,
+      kind: 'relation',
+      relationType: rel.current?.relationType || 'ally',
+      label: rel.current?.label || '',
+      attitude: rel.current?.attitude || 'neutral',
+      strength: Math.max(1, Math.min(5, Number(rel.current?.strength) || 2)),
+      directed: Boolean(rel.directed),
+      visibility: rel.current?.visibility || 'public',
+      status: rel.current?.status || 'active',
+      sinceChapter: rel.sinceChapter,
+      asOfChapter: rel.asOfChapter,
+      summary: rel.summary || '',
+      history: rel.history,
+    });
+  }
+
+  // 6. 事件参演边、伏笔关联边与因果边
+  if (layerSet.has('event')) {
+    for (const ev of slicedEvents) {
+      const evId = `evt:${ev.id}`;
+      if (!nodesMap.has(evId)) continue;
+      for (const p of Array.isArray(ev.participants) ? ev.participants : []) {
+        const pName = typeof p === 'string' ? p : p?.name;
+        const pRole = typeof p === 'object' ? (p?.role || '') : '';
+        const charId = resolveEntityId(pName, 'character');
+        if (charId) {
+          addEdge({
+            id: `part:${ev.id}:${pName}`,
+            source: charId,
+            target: evId,
+            kind: 'participation',
+            label: pRole,
+            strength: 2,
+            directed: false,
+            status: 'active',
+          });
+        }
+      }
+      for (const fsid of Array.isArray(ev.foreshadowIds) ? ev.foreshadowIds : []) {
+        const fsId = `fs:${fsid}`;
+        if (nodesMap.has(fsId)) {
+          addEdge({
+            id: `evfs:${ev.id}:${fsid}`,
+            source: evId,
+            target: fsId,
+            kind: 'foreshadow_link',
+            label: '关联伏笔',
+            strength: 1,
+            directed: true,
+            status: 'active',
+          });
+        }
+      }
+      for (const itemName of Array.isArray(ev.items) ? ev.items : []) {
+        const itemId = resolveEntityId(itemName, 'item');
+        if (itemId) {
+          addEdge({
+            id: `evit:${ev.id}:${itemName}`,
+            source: evId,
+            target: itemId,
+            kind: 'item_link',
+            label: '关键证物',
+            strength: 1,
+            directed: false,
+            status: 'active',
+          });
+        }
+      }
+      for (const lnk of Array.isArray(ev.causalLinks) ? ev.causalLinks : []) {
+        const tId = `evt:${lnk.targetId}`;
+        if (nodesMap.has(tId)) {
+          addEdge({
+            id: `cause:${ev.id}:${lnk.targetId}:${lnk.type || 'leads_to'}`,
+            source: evId,
+            target: tId,
+            kind: 'causal',
+            causalType: lnk.type || 'leads_to',
+            label: lnk.note || lnk.type || 'leads_to',
+            strength: 3,
+            directed: true,
+            status: 'active',
+          });
+        }
+      }
+    }
+  }
+
+  // 7. 可选：Wiki [[双链]] 关联边（仅补充未在 07 显式标注的关联）
+  if (includeWikiLinks && hasWiki) {
+    const wikiFiles = await listWikiFiles(projectDir);
+    for (const wf of wikiFiles) {
+      if (wf.path === 'wiki/index.md' || wf.path === 'wiki/log.md') continue;
+      const srcType = wf.path.startsWith('wiki/characters/')
+        ? 'character'
+        : wf.path.startsWith('wiki/factions/')
+          ? 'faction'
+          : wf.path.startsWith('wiki/items/')
+            ? 'item'
+            : wf.path.startsWith('wiki/locations/')
+              ? 'location'
+              : null;
+      if (!srcType || !layerSet.has(srcType)) continue;
+      const srcId = `${srcType}:${wf.name}`;
+      if (!nodesMap.has(srcId)) continue;
+      const text = await fs.readFile(path.join(projectDir, wf.path), 'utf8').catch(() => '');
+      const clean = text.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]+`/g, '');
+      for (const m of clean.matchAll(/\[\[([^\]]+)\]\]/g)) {
+        const targetName = m[1].split('|')[0].split('#')[0].trim().replace(/\.md$/i, '');
+        const tgtId = entityNameToId.get(path.basename(targetName));
+        if (!tgtId || tgtId === srcId) continue;
+        const pairKey = [srcId, tgtId].sort().join('||');
+        if (explicitPairs.has(pairKey)) continue;
+        addEdge({
+          id: `wiki:${pairKey}`,
+          source: srcId,
+          target: tgtId,
+          kind: 'wikilink',
+          label: '设定关联',
+          strength: 1,
+          directed: false,
+          status: 'active',
+        });
+      }
+    }
+  }
+
+  // 8. 可选：同场共现虚线边（兼容无 07 账本的旧书）
+  if (includeCooccur && layerSet.has('character')) {
+    const coWeights = new Map();
+    for (const ch of chapters) {
+      const chNum = Number(ch?.number ?? ch?.chapterNumber) || 0;
+      if (chNum <= 0 || chNum > maxChapter) continue;
+      const list = [...new Set((Array.isArray(ch.characters) ? ch.characters : []).map((x) => String(x || '').trim()).filter((x) => visibleCharNames.has(x)))];
+      for (let i = 0; i < list.length; i += 1) {
+        for (let j = i + 1; j < list.length; j += 1) {
+          const a = `char:${list[i]}`;
+          const b = `char:${list[j]}`;
+          const pairKey = [a, b].sort().join('||');
+          if (explicitPairs.has(pairKey)) continue;
+          coWeights.set(pairKey, (coWeights.get(pairKey) || 0) + 1);
+        }
+      }
+    }
+    for (const [pairKey, count] of coWeights.entries()) {
+      const [source, target] = pairKey.split('||');
+      addEdge({
+        id: `co:${pairKey}`,
+        source,
+        target,
+        kind: 'cooccur',
+        label: `同场 ${count} 章`,
+        strength: Math.min(5, Math.max(1, Math.round(Math.sqrt(count)))),
+        weight: count,
+        directed: false,
+        status: 'active',
+      });
+    }
+  }
+
+  const nodes = [...nodesMap.values()];
+  const edges = [...edgesMap.values()];
+  return {
+    projectId,
+    maxChapter,
+    latestChapter,
+    sources: {
+      hasRelationsLedger,
+      hasEventsLedger,
+      hasForeshadow,
+      hasWiki,
+      fallbackMode,
+    },
+    stats: {
+      nodeCount: nodes.length,
+      edgeCount: edges.length,
+      characterCount: nodes.filter((n) => n.type === 'character').length,
+      factionCount: nodes.filter((n) => n.type === 'faction').length,
+      eventCount: nodes.filter((n) => n.type === 'event').length,
+      foreshadowCount: nodes.filter((n) => n.type === 'foreshadow').length,
+      itemCount: nodes.filter((n) => n.type === 'item').length,
+    },
+    nodes,
+    edges,
+  };
 }
 
 /**
@@ -1297,6 +1728,33 @@ export async function handleStudioRoute({ req, res, url, pathname, catalog, sess
     }
 
     // 9.5 人物图鉴画廊与全身立绘资源
+    const graphMatch = pathname.match(/^\/api\/studio\/projects\/([a-f\d]{20})\/graph$/);
+    if (graphMatch && req.method === 'GET') {
+      const resolved = await resolveProjectDir(catalog, graphMatch[1]);
+      if (!resolved) { json(404, { error: '作品不存在' }); return true; }
+      const rawMax = url.searchParams.get('maxChapter');
+      const maxChapter = rawMax !== null && rawMax !== '' && Number.isFinite(Number(rawMax))
+        ? Number(rawMax)
+        : null;
+      const rawLayers = url.searchParams.get('layers');
+      const layers = rawLayers
+        ? new Set(rawLayers.split(',').map((s) => s.trim()).filter(Boolean))
+        : null;
+      const rawCo = url.searchParams.get('includeCooccur');
+      const includeCooccur = rawCo === null ? undefined : (rawCo === '1' || rawCo === 'true');
+      const rawWl = url.searchParams.get('includeWikiLinks');
+      const includeWikiLinks = rawWl === null ? undefined : (rawWl === '1' || rawWl === 'true');
+      const includeSecrets = url.searchParams.get('includeSecrets') === '1' || url.searchParams.get('includeSecrets') === 'true';
+      json(200, await readStoryGraph(graphMatch[1], resolved, {
+        maxChapter,
+        layers,
+        includeCooccur,
+        includeWikiLinks,
+        includeSecrets,
+      }));
+      return true;
+    }
+
     const charsMatch = pathname.match(/^\/api\/studio\/projects\/([a-f\d]{20})\/characters$/);
     if (charsMatch && req.method === 'GET') {
       const resolved = await resolveProjectDir(catalog, charsMatch[1]);

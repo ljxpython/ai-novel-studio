@@ -317,6 +317,89 @@ export async function createBookProject(workspace, options = {}) {
       : {},
   });
 
+  await writeJsonAtomic(path.join(targetDir, '07-人物关系账本.json'), {
+    schemaVersion: 1,
+    relationTypes: [
+      'family', 'ally', 'partner', 'mentor', 'superior', 'subordinate',
+      'rival', 'enemy', 'creditor', 'secret_link', 'member_of',
+    ],
+    relations: includeSample
+      ? [
+          {
+            id: 'rel_linche_zhaoyu',
+            from: '林澈',
+            fromType: 'character',
+            to: '赵宇',
+            toType: 'character',
+            directed: false,
+            summary: '前下属与抢功上司，开局结下死仇',
+            history: [
+              {
+                chapter: 1,
+                relationType: 'enemy',
+                label: '抢功结怨',
+                attitude: 'hostile',
+                strength: 4,
+                visibility: 'public',
+                triggerEventId: 'evt_layoff',
+                evidence: '赵宇抢功并逼走林澈，林澈决心反击',
+                status: 'active',
+              },
+            ],
+          },
+        ]
+      : [],
+  });
+
+  await writeJsonAtomic(path.join(targetDir, '08-事件与案件账本.json'), {
+    schemaVersion: 1,
+    events: includeSample
+      ? [
+          {
+            id: 'evt_layoff',
+            title: '雨夜抢功裁员与旧终端重启',
+            kind: 'turning_point',
+            parentEventId: null,
+            volume: 1,
+            startChapter: 1,
+            endChapter: 1,
+            status: 'resolved',
+            visibility: 'public',
+            summary: '林澈被抢功裁员当晚激活旧终端，刷出三条异常热搜。',
+            participants: [
+              { name: '林澈', role: 'protagonist' },
+              { name: '赵宇', role: 'antagonist' },
+            ],
+            factions: [],
+            locations: ['城中村出租屋'],
+            items: [],
+            foreshadowIds: ['fs_01', 'fs_02'],
+            causalLinks: [
+              { targetId: 'evt_first_pot', type: 'leads_to', note: '第一条热搜指向旧货街' },
+            ],
+          },
+          {
+            id: 'evt_first_pot',
+            title: '旧货街第一桶金',
+            kind: 'incident',
+            parentEventId: null,
+            volume: 1,
+            startChapter: 2,
+            endChapter: 2,
+            status: 'resolved',
+            visibility: 'public',
+            summary: '五百元捡漏错版币，买家开价七十万。',
+            participants: [{ name: '林澈', role: 'protagonist' }],
+            factions: [],
+            locations: ['旧货街'],
+            items: [],
+            foreshadowIds: ['fs_01'],
+            causalLinks: [],
+          },
+        ]
+      : [],
+  });
+
   await fs.writeFile(
     path.join(targetDir, '99-章节摘要.md'),
     includeSample

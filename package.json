@@ -17,6 +17,7 @@
     "check:seam": "node scripts/writing/check_seam.mjs",
     "check:settlement": "node scripts/writing/check_settlement.mjs",
     "lint:wiki": "node scripts/writing/lint_wiki.mjs",
+    "check:graph": "node scripts/writing/check_graph_ledgers.mjs",
     "check:project": "node .agents/skills/chinese-novelist/scripts/writing/validate_project.mjs",
     "check:evidence": "python3 .agents/skills/karpathy-llm-wiki/scripts/check_evidence.py",
     "guard": "node scripts/writing/write_guard.mjs",

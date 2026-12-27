@@ -3,6 +3,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fileExists, normalizeNewlines, parseArgs, readJson, stripFrontmatter } from './lib/common.mjs';
 import { checkForeshadowLedger } from './check_foreshadow.mjs';
+import { sliceEventsAt, sliceRelationsAt } from './check_graph_ledgers.mjs';
 
 async function readTextIfExists(filePath) {
   return (await fileExists(filePath)) ? fs.readFile(filePath, 'utf8') : null;
@@ -269,6 +270,39 @@ export async function buildContextPack(bookDir, targetChapter, options = {}) {
   const hardRulesPath = path.join(bookDir, '06-硬数字与规则表.json');
   const hardRules = (await fileExists(hardRulesPath)) ? await readJson(hardRulesPath) : null;
 
+  const relationsPath = path.join(bookDir, '07-人物关系账本.json');
+  const relationsLedger = (await fileExists(relationsPath)) ? await readJson(relationsPath) : null;
+  const characterRelations = relationsLedger
+    ? sliceRelationsAt(relationsLedger, targetChapter, {
+        exclusive: true,
+        includeSecrets: false,
+        characterFilter: characters,
+      }).map((r) => ({
+        id: r.id,
+        from: r.from,
+        to: r.to,
+        directed: r.directed,
+        asOfChapter: r.asOfChapter,
+        relationType: r.current?.relationType ?? null,
+        label: r.current?.label ?? '',
+        attitude: r.current?.attitude ?? '',
+        strength: r.current?.strength ?? null,
+        status: r.current?.status ?? 'active',
+        evidence: r.current?.evidence ?? '',
+      }))
+    : [];
+
+  const eventsPath = path.join(bookDir, '08-事件与案件账本.json');
+  const eventsLedger = (await fileExists(eventsPath)) ? await readJson(eventsPath) : null;
+  const activeEvents = eventsLedger
+    ? sliceEventsAt(eventsLedger, targetChapter, {
+        exclusive: true,
+        includeSecrets: false,
+        onlyActiveOrRecent: true,
+        recentWindow: 10,
+      })
+    : [];
+
   const wikiIndex = await readTextIfExists(path.join(bookDir, 'wiki', 'index.md'));
   const characterWikiPages = await loadCharacterWikiPages(bookDir, characters, Number(targetChapter));
   const styleDoc = (await readTextIfExists(path.join(bookDir, '03-文风与红线.md')))
@@ -363,6 +397,8 @@ export async function buildContextPack(bookDir, targetChapter, options = {}) {
     },
     chapterPlan: chapterEntry,
     characterHardFacts,
+    characterRelations,
+    activeEvents,
     timelineWarnings: timelineCheck.warnings,
     foreshadowAlerts,
     upcomingRevealBeats,

@@ -60,9 +60,9 @@
    - 仅当章节确认定稿，或 `raw/` 放入新参考资料时执行 Wiki `Ingest`（**草稿未定稿禁止写入 `wiki/`，防止废案污染正史**）；
    - 回填 `99-章节摘要.md`（每 10 章折叠 `summaries/arc-XXX.md`，每卷折叠 `summaries/vol-XX.md`）；
    - 更新 `wiki/` 相关实体页、`index.md`、`log.md`（必须写明章号，如 `第N章`）；
-   - 更新 `02-写作计划.json`（含 `content_hash`）与伏笔/角色/硬数字账本；
-   - 跑 `npm run check:settlement -- "books/<书名>" <N>` 做物理结账门禁校验。
-4. **定期体检（Lint）**：每 10 章弧折叠时、每卷收官时、以及作者在前端发起体检任务时，跑 `npm run lint:wiki -- "books/<书名>"` 检查断链 `[[xxx]]`、未登记/孤立页面、禁用别名冲突与已退场角色状态冲突，并结合 `check:evidence` 复核关键事实。
+   - 更新 `02-写作计划.json`（含 `content_hash`）与伏笔/角色/硬数字账本；**若本章发生关系实质变化**（初遇、结盟、醋意摩擦、决裂、揭示暗线）或**案件/关键事件开启、转折、收尾**，同步增量更新 `07-人物关系账本.json` 与 `08-事件与案件账本.json`（草稿未定稿前严禁写入；无变化不硬凑）；
+   - 跑 `npm run check:settlement -- "books/<书名>" <N>` 做物理结账门禁校验（存在 `07/08` 时会自动联动校验引用与禁用别名）。
+4. **定期体检（Lint）**：每 10 章弧折叠时、每卷收官时、以及作者在前端发起体检任务时，跑 `npm run lint:wiki -- "books/<书名>"` 与 `npm run check:graph -- "books/<书名>"` 检查断链 `[[xxx]]`、孤立页、禁用别名冲突、已退场角色冲突及 `07/08` 关系/事件断链与自环，并结合 `check:evidence` 复核关键事实。
 5. **处理前端待办收件箱（路线 1）**：当作者说“处理待办”或粘贴前端复制的指令时，优先读取目标书的 `inbox.json`（`status: "pending"`）及 `reviews/ch*.json`（`status: "open"`）；逐项通过 `write_guard.mjs` 校验锁与 hash 后执行，完成后将对应条目标记为 `done` / `resolved` 并汇报结果。
 6. **读取与回复前端异步留言（`dialogues.json`）**：当作者说“看下前端留言”或“同步对话”时，读取 `books/<书名>/dialogues.json` 中含 `status: "unread"` 消息的 `open` 话题（详见 `docs/ASYNC_DIALOGUE_AND_REMOTE.md`）；若关联 `chapterNumber` 则结合对应正文与账本一起分析讨论；达成结论后将回复追加为 `role: "agent"` 消息，并将对应用户消息更新为 `"replied"`。
 7. **`/goal` 分段推进规则**：当作者提出“用 `/goal` 推进”时，先核对 `summaries/vol-XX-prep.md` 的 `[已细化] / [需弧前补细]` 标注——**仅对已细化章节启动（推荐 1 弧 8～14 章，或半卷 ≤50 章；严禁盲跑整百章）**，并按 `.agents/skills/novel-ci-runner/SKILL.md` 第七节与 `docs/PROMPTS_AND_PLAYBOOK.md` 模板 5 写死状态延续、限次代价、停机范围与全量门禁验收。
@@ -75,6 +75,7 @@ npm run context:pack -- "books/<书名>" <N>       # 打包第 N 章防剧透上
 npm run check:seam -- "books/<书名>" <N>         # 抽取 N-1→N 接缝审查卡片（防时辰与情绪跳变）
 npm run check:settlement -- "books/<书名>" <N>   # 校验第 N 章写后结账完整性
 npm run lint:wiki -- "books/<书名>"              # 扫描 Wiki 断链、孤立页与规则冲突
+npm run check:graph -- "books/<书名>"            # 校验 07/08 关系与事件账本引用、自环与禁用别名
 npm run test:studio        # 运行 Studio 防漂移、结账、Wiki Lint 与工作台测试
 npm run test:writing       # 运行写作校验脚本测试
 npm run test:visual        # 运行书房与机械审读测试

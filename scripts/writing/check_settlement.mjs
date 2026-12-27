@@ -10,6 +10,7 @@ import {
   sha256,
 } from './lib/common.mjs';
 import { validateCharacterTimeline } from './context_pack.mjs';
+import { validateGraphLedgers } from './check_graph_ledgers.mjs';
 
 function extractSummaryBody(summaryMarkdown, chapterNumber) {
   const normalized = normalizeNewlines(summaryMarkdown);
@@ -145,6 +146,18 @@ export async function checkChapterSettlement(bookDir, chapterNumber, options = {
     }
   }
 
+  const graphReport = await validateGraphLedgers(bookDir);
+  if (graphReport.stats.hasRelations || graphReport.stats.hasEvents) {
+    checks.graphLedgersValid = graphReport.passed;
+    for (const gi of graphReport.issues) {
+      issues.push({
+        severity: options.strictGraph && gi.severity === 'error' ? 'error' : 'warning',
+        code: `graph_${gi.code}`,
+        message: `[${gi.file}] ${gi.message}`,
+      });
+    }
+  }
+
   const hasError = issues.some((item) => item.severity === 'error');
   return {
     passed: !hasError,
@@ -194,6 +207,7 @@ async function main() {
       minWords: flags['min-words'] !== undefined ? Number(flags['min-words']) : undefined,
       requireWikiLog: !flags['skip-wiki-log'],
       strictTimeline: Boolean(flags['strict-timeline']),
+      strictGraph: Boolean(flags['strict-graph']),
     };
     const report = flags['all-finalized']
       ? await checkAllFinalizedSettlements(bookDir, options)

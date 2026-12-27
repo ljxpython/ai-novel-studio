@@ -1,4 +1,5 @@
 import { escapeHtml as e, renderMarkdown } from './markdown.js';
+import { destroyStoryGraph, mountStoryGraph } from './story-graph.js?v=20261227p8';
 
 const LABELS = {
   sev: { critical: '严重', high: '须改', medium: '建议', low: '提示' },
@@ -1273,8 +1274,8 @@ function renderActivePage() {
     return;
   }
 
-  // 统一「资料库」（合并原「资料」与「账本」，按内容维度分为：人物 / 剧情 / 规范 / 百科）
-  const subTabs = [['characters', '人物'], ['plot', '剧情'], ['rules', '规范'], ['wiki', '百科']];
+  // 统一「资料库」（合并原「资料」与「账本」，按内容维度分为：人物 / 剧情 / 关系图谱 / 规范 / 百科）
+  const subTabs = [['characters', '人物'], ['plot', '剧情'], ['graph', '关系图谱'], ['rules', '规范'], ['wiki', '百科']];
   const libSwitch = (field, options, current) => `
     <div class="segmented small studio-lib-switch" role="group">
       ${options.map(([val, label]) => `<button type="button" data-studio-act="lib-sub" data-field="${field}" data-value="${val}" aria-pressed="${current === val}">${label}</button>`).join('')}
@@ -1482,6 +1483,8 @@ function renderActivePage() {
         : '';
       bodyHtml = switcher + tiles + form + list + factsHtml + exitedHtml;
     }
+  } else if (curTab === 'graph') {
+    bodyHtml = '<div id="studio-graph-mount"></div>';
   } else if (state.wikiPage) {
     bodyHtml = `
       <div class="studio-card-top" style="margin-bottom:12px">
@@ -1520,12 +1523,14 @@ function renderActivePage() {
       </div>`).join('');
   }
 
+  if (curTab !== 'graph') destroyStoryGraph();
+
   content.innerHTML = `
-    <section class="studio-page">
+    <section class="studio-page${curTab === 'graph' ? ' is-graph-page' : ''}">
       <div class="studio-page-head">
         <div>
           <h2>资料库</h2>
-          <p class="studio-page-desc">按内容维度统一收纳人物、剧情、规范与百科，告别在多个入口间来回切换。</p>
+          <p class="studio-page-desc">按内容维度统一收纳人物、剧情、关系图谱、规范与百科。</p>
         </div>
       </div>
       <div class="studio-subtabs" role="tablist">
@@ -1534,6 +1539,30 @@ function renderActivePage() {
       ${bodyHtml}
     </section>
   `;
+
+  if (curTab === 'graph' && state.projectId) {
+    const mount = content.querySelector('#studio-graph-mount');
+    if (mount) {
+      mountStoryGraph(mount, {
+        projectId: state.projectId,
+        apiJson,
+        toast,
+        onNavigate: async (nav) => {
+          if (nav.type === 'wiki' && nav.path) {
+            state.ledgerTab = 'wiki';
+            state.wikiFiles = (await apiJson(`/api/studio/projects/${state.projectId}/wiki`).catch(() => ({ files: [] }))).files || [];
+            state.wikiPage = await apiJson(`/api/studio/projects/${state.projectId}/wiki?path=${encodeURIComponent(nav.path)}`).catch(() => null);
+            renderActivePage();
+          } else if (nav.type === 'chapter' && nav.chapterNumber) {
+            destroyStoryGraph();
+            state.activePage = null;
+            const chId = `ch${String(nav.chapterNumber).padStart(4, '0')}`;
+            location.hash = `#/projects/${state.projectId}/read/${chId}`;
+          }
+        },
+      });
+    }
+  }
 }
 
 function openNewBookModal() {
@@ -1699,6 +1728,8 @@ async function loadPageData() {
       }
     } else if (state.ledgerTab === 'wiki') {
       state.wikiFiles = (await apiJson(`/api/studio/projects/${state.projectId}/wiki`)).files || [];
+    } else if (state.ledgerTab === 'graph') {
+      // 由 mountStoryGraph 自行拉取 /graph 并渲染
     }
   } catch (err) {
     toast(err.message);

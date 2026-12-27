@@ -11,7 +11,7 @@ import { handleStudioRoute } from './studio-addon.mjs';
 import { createStudioAuth } from './studio-auth.mjs';
 
 const webRoot = new URL('./web/', import.meta.url);
-const staticFiles = new Set(['index.html', 'styles.css', 'studio.css', 'studio.js', 'login.js', 'manifest.json', 'boot.js', 'app.js', 'views.js', 'reader.js', 'settings.js', 'report.js', 'markdown.js', 'documents.js', 'favicon.svg', 'vendor/markdown-it.min.js', 'vendor/purify.min.js']);
+const staticFiles = new Set(['index.html', 'styles.css', 'studio.css', 'studio.js', 'story-graph.js', 'login.js', 'manifest.json', 'boot.js', 'app.js', 'views.js', 'reader.js', 'settings.js', 'report.js', 'markdown.js', 'documents.js', 'favicon.svg', 'vendor/markdown-it.min.js', 'vendor/purify.min.js', 'vendor/cytoscape.min.js']);
 const types = { '.png':'image/png', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.gif':'image/gif', '.webp':'image/webp', '.avif':'image/avif' };
 
 /* 目录选择框的 PowerShell 脚本：IFileDialog 的 COM 互操作必须保持 vtable 顺序（IModalWindow::Show 起依次列出）。
@@ -103,7 +103,7 @@ export async function startWorkbench({ workspace, port = 0, intervalMs = 1500 })
   function broadcast(changes){for(const client of clients){if(client.writableLength>1024*1024){client.destroy();clients.delete(client);continue;}client.write(`event: catalog\ndata: ${JSON.stringify(changes)}\n\n`);}}
   function readBody(request,limit){return new Promise((resolve,reject)=>{let body='';request.on('data',chunk=>{body+=chunk;if(Buffer.byteLength(body)>limit)reject(Object.assign(new Error('请求过长'),{status:413}));});request.on('end',()=>resolve(body));request.on('error',reject);});}
   const server = http.createServer(async (req, res) => {
-    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Cache-Control', 'no-store');

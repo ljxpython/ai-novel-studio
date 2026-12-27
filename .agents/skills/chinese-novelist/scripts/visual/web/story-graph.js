@@ -605,13 +605,14 @@ function toCytoscapeElements(graphData, p) {
 }
 
 function getLayoutConfig(name) {
+  const pad = window.innerWidth <= 768 ? 32 : 64;
   if (name === 'breadthfirst') {
-    return { name: 'breadthfirst', directed: true, padding: 64, spacingFactor: 1.35, animate: false };
+    return { name: 'breadthfirst', directed: true, padding: pad, spacingFactor: 1.35, animate: false };
   }
   if (name === 'concentric') {
     return {
       name: 'concentric',
-      padding: 64,
+      padding: pad,
       minNodeSpacing: 68,
       animate: false,
       concentric: (node) => {
@@ -624,11 +625,11 @@ function getLayoutConfig(name) {
     };
   }
   if (name === 'circle') {
-    return { name: 'circle', padding: 64, avoidOverlap: true, animate: false };
+    return { name: 'circle', padding: pad, avoidOverlap: true, animate: false };
   }
   return {
     name: 'cose',
-    padding: 64,
+    padding: pad,
     animate: false,
     randomize: true,
     componentSpacing: 110,
@@ -1101,6 +1102,15 @@ function mountCytoscape(preservePositions = false) {
   if (gs.selected) applyNeighborhoodHighlight(gs.selected.id, gs.exploreDepth);
   renderDetailDrawer();
   updateHudDom();
+
+  // 兜底：手机端动态视口/WebView 排版可能晚于 Cytoscape 初始化，下一帧强制 resize + fit，防画布空白或偏移
+  const fitPad = window.innerWidth <= 768 ? 28 : 48;
+  requestAnimationFrame(() => {
+    if (gs.cy !== cy) return;
+    cy.resize();
+    if (!reusePos && cy.elements().nonempty()) cy.fit(undefined, fitPad);
+    cy.forceRender();
+  });
 }
 
 function attachObservers() {
@@ -1112,8 +1122,20 @@ function attachObservers() {
     gs.themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-appearance'] });
   }
   if (!gs.resizeObserver && gs.rootEl && typeof ResizeObserver === 'function') {
-    gs.resizeObserver = new ResizeObserver(() => {
-      if (gs.cy) gs.cy.resize();
+    let lastW = 0;
+    let lastH = 0;
+    gs.resizeObserver = new ResizeObserver((entries) => {
+      if (!gs.cy) return;
+      const rect = entries[0]?.contentRect;
+      const w = rect ? rect.width : gs.cy.width();
+      const h = rect ? rect.height : gs.cy.height();
+      gs.cy.resize();
+      if ((lastW === 0 || lastH === 0) && w > 0 && h > 0 && gs.cy.elements().nonempty()) {
+        gs.cy.fit(undefined, window.innerWidth <= 768 ? 28 : 48);
+        gs.cy.forceRender();
+      }
+      lastW = w;
+      lastH = h;
     });
     gs.resizeObserver.observe(gs.rootEl);
   }
@@ -1281,7 +1303,9 @@ function bindRootEvents(root) {
     } else if (act === 'zoom-out' && gs.cy) {
       gs.cy.zoom({ level: gs.cy.zoom() * 0.8, renderedPosition: { x: gs.cy.width() / 2, y: gs.cy.height() / 2 } });
     } else if (act === 'fit' && gs.cy) {
-      gs.cy.fit(undefined, 48);
+      gs.cy.resize();
+      gs.cy.fit(undefined, window.innerWidth <= 768 ? 28 : 48);
+      gs.cy.forceRender();
     } else if (act === 'fullscreen') {
       if (!document.fullscreenElement) await root.requestFullscreen?.().catch(() => {});
       else await document.exitFullscreen?.().catch(() => {});
